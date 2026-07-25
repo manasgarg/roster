@@ -994,7 +994,7 @@ pub fn ls(json: bool) -> Result<(), BErr> {
     for w in &c.workers {
         rows.push(serde_json::json!({
             "name": format!("store:{w}"), "use": "mount", "kind": "host-dir",
-            "workers": [w], "path": crate::paths::worker_store_dir(w),
+            "workers": [w], "path": crate::paths::channel_store_dir(w),
             "state": "active",
             "detail": format!("{w}: built-in rw store at $HOME/store (snapshotted, restorable)"),
         }));

@@ -101,13 +101,13 @@ pub fn lock() -> std::io::Result<crate::statefile::FileLock> {
 pub fn save(g: &Gate) -> Result<(), BErr> {
     let (dir, other) = if g.is_terminal() {
         (
-            paths::worker_gates_resolved_dir(&g.worker),
-            paths::worker_gates_pending_dir(&g.worker),
+            paths::channel_gates_resolved_dir(&g.worker),
+            paths::channel_gates_pending_dir(&g.worker),
         )
     } else {
         (
-            paths::worker_gates_pending_dir(&g.worker),
-            paths::worker_gates_resolved_dir(&g.worker),
+            paths::channel_gates_pending_dir(&g.worker),
+            paths::channel_gates_resolved_dir(&g.worker),
         )
     };
     let text = format!("{}\n", serde_json::to_string_pretty(g)?);
@@ -175,8 +175,8 @@ pub fn list_all() -> Vec<Gate> {
 /// A worker's own gates (for the run-start briefing and the box's read tool).
 /// Accepts a bare name or a subject — reads that worker's subtree directly.
 pub fn for_worker(worker: &str) -> Vec<Gate> {
-    let mut out = read_dir(paths::worker_gates_pending_dir(worker));
-    out.extend(read_dir(paths::worker_gates_resolved_dir(worker)));
+    let mut out = read_dir(paths::channel_gates_pending_dir(worker));
+    out.extend(read_dir(paths::channel_gates_resolved_dir(worker)));
     out.sort_by(|a, b| a.filed_at.cmp(&b.filed_at));
     out
 }
@@ -249,7 +249,7 @@ mod tests {
         let resolved = gate("g-1", "executed");
         save(&resolved).unwrap();
         let stale_pending = gate("g-1", "executing");
-        let pdir = paths::worker_gates_pending_dir("w");
+        let pdir = paths::channel_gates_pending_dir("w");
         std::fs::create_dir_all(&pdir).unwrap();
         std::fs::write(
             pdir.join("g-1.json"),

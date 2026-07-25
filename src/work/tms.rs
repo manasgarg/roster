@@ -195,11 +195,10 @@ fn lock_worker(worker: &str) -> Result<WorkerGuard, BErr> {
 }
 
 fn tasks_file(worker: &str) -> PathBuf {
-    paths::worker_tasks_file(worker)
+    paths::channel_tasks_file(worker)
 }
 
 pub fn load(worker: &str) -> Partition {
-    migrate_legacy_queue(worker);
     read_partition(worker)
 }
 
@@ -316,7 +315,7 @@ pub fn ensure_view(worker: &str) -> PathBuf {
 
 fn journal_append(worker: &str, event: &str, record: Value) {
     use std::io::Write;
-    let path = paths::worker_tasks_journal(worker);
+    let path = paths::channel_tasks_journal(worker);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -337,7 +336,7 @@ pub fn journal_recent(limit: usize) -> Vec<(String, Task)> {
     let mut out: Vec<(String, Task)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for w in worker_names() {
-        let Ok(text) = std::fs::read_to_string(paths::worker_tasks_journal(&w)) else {
+        let Ok(text) = std::fs::read_to_string(paths::channel_tasks_journal(&w)) else {
             continue;
         };
         for v in text
@@ -376,7 +375,7 @@ pub fn journal_recent(limit: usize) -> Vec<(String, Task)> {
 /// Search a worker's journal for a task by id (completed/failed tasks live
 /// there, pruned from the document).
 pub fn journal_find(worker: &str, task_id: &str) -> Option<Task> {
-    let text = std::fs::read_to_string(paths::worker_tasks_journal(worker)).ok()?;
+    let text = std::fs::read_to_string(paths::channel_tasks_journal(worker)).ok()?;
     text.lines()
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -387,97 +386,6 @@ pub fn journal_find(worker: &str, task_id: &str) -> Option<Task> {
 }
 
 // ── legacy migration (flat queue → partition) ─────────────────────────────────
-
-/// Import pre-TMS per-task queue files into the partition. `waiting`/
-/// `deferred` become `pending`, `running` becomes `claimed` (boot reclaim
-/// sorts it out), terminal states go straight to the journal. Runs whenever
-/// a queue dir exists — a stale CLI binary can recreate one at any time —
-/// merging into the current partition and shelving the files under
-/// `queue.migrated/` so nothing imports twice and nothing is deleted.
-fn migrate_legacy_queue(worker: &str) {
-    let qdir = paths::worker_queue_dir(worker);
-    if !qdir.is_dir() {
-        return;
-    }
-    #[derive(Deserialize)]
-    struct Legacy {
-        id: String,
-        #[serde(alias = "imp")]
-        worker: String,
-        prompt: String,
-        #[serde(default)]
-        origin: String,
-        #[serde(default)]
-        proactive: bool,
-        state: String,
-        created_at: String,
-        updated_at: String,
-        #[serde(default = "default_ceiling")]
-        ceiling_min: f64,
-        #[serde(default)]
-        run_id: Option<String>,
-        #[serde(default)]
-        context: Value,
-    }
-    let mut p = read_partition(worker);
-    let shelf = qdir.with_extension("migrated");
-    let _ = std::fs::create_dir_all(&shelf);
-    let mut imported = 0usize;
-    for entry in std::fs::read_dir(&qdir).into_iter().flatten().flatten() {
-        let Ok(text) = std::fs::read_to_string(entry.path()) else {
-            continue;
-        };
-        let _ = std::fs::rename(entry.path(), shelf.join(entry.file_name()));
-        let Ok(l) = serde_json::from_str::<Legacy>(&text) else {
-            continue;
-        };
-        if p.tasks.iter().any(|t| t.id == l.id) || journal_find(worker, &l.id).is_some() {
-            continue; // already imported
-        }
-        imported += 1;
-        let created_by = match l.origin.as_str() {
-            "schedule" => "recurrence",
-            "continuation" => "gate",
-            "event" => "relay",
-            "worker" => "agent",
-            _ => "user",
-        };
-        let state = match l.state.as_str() {
-            "waiting" | "deferred" => "pending",
-            "running" => "claimed",
-            "done" => "completed",
-            other => other, // needs-review | failed
-        };
-        let t = Task {
-            id: l.id,
-            worker: l.worker,
-            prompt: l.prompt,
-            created_by: created_by.into(),
-            standing: if l.proactive { "proactive" } else { "owner" }.into(),
-            state: state.into(),
-            tags: Tags::default(),
-            context: l.context,
-            scheduled_at: None,
-            depends_on: Vec::new(),
-            ceiling_min: l.ceiling_min,
-            recurring_id: None,
-            run_id: l.run_id,
-            created_at: l.created_at,
-            updated_at: l.updated_at,
-            error: None,
-        };
-        if t.live() {
-            p.tasks.push(t);
-        } else if let Ok(record) = serde_json::to_value(&t) {
-            journal_append(worker, &t.state.clone(), record);
-        }
-    }
-    let _ = std::fs::remove_dir(&qdir); // only removes it when empty
-    if imported > 0 {
-        let _ = save(worker, &mut p, "migrate legacy queue");
-        eprintln!("tms: migrated {imported} legacy queue file(s) for {worker}");
-    }
-}
 
 // ── add ───────────────────────────────────────────────────────────────────────
 
@@ -1767,41 +1675,5 @@ mod tests {
         let now = 1_800_000_000_000i64;
         assert!(cron_due(&every_minute, now - 120_000, now));
         assert!(!cron_due(&every_minute, now, now));
-    }
-
-    #[test]
-    fn migrates_legacy_queue_files() {
-        let _dir = sandbox();
-        let qdir = paths::worker_queue_dir("w6");
-        std::fs::create_dir_all(&qdir).unwrap();
-        std::fs::write(
-            qdir.join("t-old1.json"),
-            serde_json::json!({
-                "id": "t-old1", "imp": "w6", "prompt": "old waiting", "origin": "manual",
-                "proactive": false, "state": "waiting",
-                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
-                "ceiling_min": 30.0, "context": null, "repo": null, "base": null
-            })
-            .to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            qdir.join("t-old2.json"),
-            serde_json::json!({
-                "id": "t-old2", "worker": "w6", "prompt": "old done", "origin": "schedule",
-                "proactive": true, "state": "done",
-                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
-                "ceiling_min": 30.0, "context": null, "repo": null, "base": null
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let p = load("w6");
-        assert_eq!(p.tasks.len(), 1);
-        assert_eq!(p.tasks[0].id, "t-old1");
-        assert_eq!(p.tasks[0].state, "pending");
-        assert_eq!(p.tasks[0].standing, "owner");
-        assert_eq!(journal_find("w6", "t-old2").unwrap().state, "completed");
-        assert!(!qdir.exists());
     }
 }

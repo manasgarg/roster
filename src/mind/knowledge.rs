@@ -113,7 +113,7 @@ fn gated_specs(worker: &str) -> Vec<GatedSpec> {
             }
         }
     }
-    let legacy = paths::worker_knowledge_dir(worker).join("repo.git");
+    let legacy = paths::channel_knowledge_dir(worker).join("repo.git");
     if legacy.join("HEAD").is_file() && !specs.iter().any(|s| s.connection == "knowledge") {
         specs.insert(
             0,
@@ -1008,7 +1008,7 @@ fn journal_worker(worker: &str) -> String {
 }
 
 fn worker_dir(worker: &str) -> PathBuf {
-    paths::worker_knowledge_dir(worker)
+    paths::channel_knowledge_dir(worker)
 }
 
 fn canonical_repo(worker: &str) -> PathBuf {
@@ -1039,7 +1039,7 @@ pub fn repo_path(worker: &str) -> Result<PathBuf, String> {
     let repo = canonical_repo(worker);
     if !repo.exists() {
         return Err(format!(
-            "knowledge repository for {worker} is not initialized; create the worker first: roster worker add {worker}"
+            "knowledge repository for {worker} is not initialized; declare the room first: roster channel add {worker} <surface-id>"
         ));
     }
     Ok(repo)

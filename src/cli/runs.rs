@@ -36,7 +36,7 @@ pub fn ls(worker: Option<&str>, limit: usize, json: bool) -> Result<(), BErr> {
     if runs.is_empty() {
         println!(
             "no runs yet — every session lands here once a worker runs \
-             (roster talk <worker>, roster worker run <worker> \"<prompt>\", or a dispatched task)"
+             (roster talk, roster channel run <channel> \"<prompt>\", or a dispatched task)"
         );
         return Ok(());
     }

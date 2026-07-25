@@ -700,7 +700,8 @@ fn legacy_charter_path(worker: &str) -> PathBuf {
 const WORKER_PROMPT_MAX_CHARS: usize = 4000;
 
 fn worker_prompt_block(worker: &str) -> Result<Option<CompiledBlock>, String> {
-    let path = crate::paths::worker_store_dir(crate::paths::short_worker(worker)).join("prompt.md");
+    let path =
+        crate::paths::channel_store_dir(crate::paths::short_worker(worker)).join("prompt.md");
     let Some(text) = read_optional_text(&path)? else {
         return Ok(None);
     };
@@ -1324,7 +1325,7 @@ mod tests {
         let worker_dir = crate::paths::worker_dir("dobby");
         std::fs::create_dir_all(&worker_dir).unwrap();
         std::fs::write(worker_dir.join("identity.md"), "# dobby\n").unwrap();
-        let store = crate::paths::worker_store_dir("dobby");
+        let store = crate::paths::channel_store_dir("dobby");
         std::fs::create_dir_all(&store).unwrap();
 
         // No prompt.md → no block.
@@ -1367,7 +1368,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         std::env::set_var("ROSTER_ROOT", dir.path());
-        let memory_dir = crate::paths::worker_store_dir("dobby").join("memory");
+        let memory_dir = crate::paths::channel_store_dir("dobby").join("memory");
         std::fs::create_dir_all(&memory_dir).unwrap();
         std::fs::write(
             memory_dir.join("memory.jsonl"),

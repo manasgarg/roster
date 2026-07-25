@@ -52,7 +52,7 @@ pub const CONFIG: Surface = Surface {
 };
 
 pub fn repo_path(worker: &str, surface: Surface) -> PathBuf {
-    paths::worker_data_dir(worker)
+    paths::channel_dir(worker)
         .join(surface.dir)
         .join("repo.git")
 }

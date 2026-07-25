@@ -1081,25 +1081,23 @@ fn command_defs() -> Value {
             { "type": 1, "name": "approve", "description": "Approve a gate", "options": [{ "type": 3, "name": "id", "description": "Gate id", "required": true }] },
             { "type": 1, "name": "deny", "description": "Deny a gate", "options": [{ "type": 3, "name": "id", "description": "Gate id", "required": true }] }
         ]},
-        { "name": "task", "description": "The worker's tasks", "options": [
+        { "name": "task", "description": "This room's tasks", "options": [
             { "type": 1, "name": "ls", "description": "List tasks" },
-            { "type": 1, "name": "add", "description": "File a task for this worker", "options": [{ "type": 3, "name": "prompt", "description": "The task prompt", "required": true }] },
+            { "type": 1, "name": "add", "description": "File a task for this room", "options": [{ "type": 3, "name": "prompt", "description": "The task prompt", "required": true }] },
             { "type": 1, "name": "show", "description": "One task: state, gates, prompt", "options": [{ "type": 3, "name": "id", "description": "Task id", "required": true }] },
             { "type": 1, "name": "requeue", "description": "Put a stuck task back to waiting", "options": [{ "type": 3, "name": "id", "description": "Task id", "required": true }] }
         ]},
-        { "name": "runs", "description": "The worker's session log", "options": [
+        { "name": "runs", "description": "This room's session log", "options": [
             { "type": 1, "name": "ls", "description": "Recent sessions" },
             { "type": 1, "name": "show", "description": "One session's record", "options": [{ "type": 3, "name": "run", "description": "Run id", "required": true }] }
         ]},
-        { "name": "worker", "description": "The worker itself", "options": [
-            { "type": 1, "name": "show", "description": "Queue and gates at a glance" },
-            { "type": 1, "name": "trust", "description": "Per-action trust and earned history" }
-        ]},
+        { "name": "status", "description": "This room at a glance: tasks and approvals" },
+        { "name": "actions", "description": "Per-action trust and earned history" },
         { "name": "channel", "description": "Channel settings", "options": [
             { "type": 1, "name": "show", "description": "This channel's settings" },
             { "type": 1, "name": "trust", "description": "Mark this channel's participants trusted" },
             { "type": 1, "name": "untrust", "description": "Mark this channel's participants untrusted" },
-            { "type": 1, "name": "mode", "description": "How the worker wakes here", "options": [
+            { "type": 1, "name": "mode", "description": "When to wake here", "options": [
                 { "type": 3, "name": "mode", "description": "all = every message, mention = only when @mentioned", "required": true,
                   "choices": [{ "name": "all", "value": "all" }, { "name": "mention", "value": "mention" }] }
             ]}

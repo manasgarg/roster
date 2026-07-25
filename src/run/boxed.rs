@@ -1,4 +1,4 @@
-//! `roster worker run` — run one pi session in the locked-down container. Port of the
+//! `roster channel run` — run one pi session in the locked-down container. Port of the
 //! TS box runner + lockdown. The box gets: the repo read-only, a writable
 //! workspace/session/HOME, a SENTINEL credential (never the real key), an
 //! un-spoofable identity token as proxy creds, and a NAT-disabled network whose
@@ -938,7 +938,7 @@ async fn provision_box(
     // scoped to channels that can be trusted, so its own record is its to
     // read. The current run's dir sits inside this bind too: the underlying
     // files show through live; nested mountpoints appear as empty dirs.
-    let runs = crate::paths::worker_runs_dir(short);
+    let runs = crate::paths::channel_runs_dir(short);
     std::fs::create_dir_all(&runs)?;
     args.extend([
         "-v".into(),
@@ -947,7 +947,7 @@ async fn provision_box(
     // The journal file sits in the worker's data dir alongside things the box
     // must NOT see (queue, gates, memory.jsonl) — bind the one file, never
     // its parent. Append-only, so a file bind stays live (no rename-replace).
-    let journal = crate::paths::worker_journal_file(short);
+    let journal = crate::paths::channel_journal_file(short);
     if journal.is_file() {
         args.extend([
             "-v".into(),
@@ -1030,7 +1030,7 @@ async fn provision_box(
     // access is decided here by a nested bind — it lands after the store bind
     // (docker mounts by depth), and the deeper mount wins inside a rw parent.
     // The mountpoint is created host-side so docker does not mkdir it as root.
-    let memory = crate::paths::worker_store_dir(short).join("memory");
+    let memory = crate::paths::channel_store_dir(short).join("memory");
     std::fs::create_dir_all(&memory)?;
     if !exposed {
         // A clean run holds a WRITABLE gated clone. If it could also read the

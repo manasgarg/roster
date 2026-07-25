@@ -21,11 +21,11 @@ use std::path::{Path, PathBuf};
 pub const STORE_LOCK: &str = ".locks/store";
 
 pub fn store_dir(worker: &str) -> PathBuf {
-    crate::paths::worker_store_dir(crate::paths::short_worker(worker))
+    crate::paths::channel_store_dir(crate::paths::short_worker(worker))
 }
 
 /// Ensure the store (and its `.locks/`) exists. Idempotent; called by every
-/// run provision and by `worker add`.
+/// run provision and by `channel add`.
 pub fn provision(worker: &str) -> Result<PathBuf, String> {
     let dir = store_dir(worker);
     std::fs::create_dir_all(dir.join(".locks"))
@@ -42,7 +42,7 @@ pub struct SnapshotOutcome {
 }
 
 fn snapshots_dir(worker: &str) -> PathBuf {
-    crate::paths::worker_store_snapshots_dir(crate::paths::short_worker(worker))
+    crate::paths::channel_store_snapshots_dir(crate::paths::short_worker(worker))
 }
 
 /// Newest-first snapshot names (timestamps sort lexicographically).

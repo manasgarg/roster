@@ -27,8 +27,8 @@ const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("ROSTER_BUIL
 #[command(
     name = "roster",
     version = VERSION,
-    about = "roster — digital workers with owned governance",
-    after_help = "quickstart: roster talk   (first run: creates a worker and opens a chat)"
+    about = "roster — rented intelligence, owned governance",
+    after_help = "quickstart: roster talk   (opens a chat in your own terminal room)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -43,9 +43,9 @@ enum Cmd {
     #[command(
         after_help = "glossary: a box is the sandboxed container one session runs in; a gate is a \
                       proposed action awaiting your approval; a grant is an egress rule in org.toml; \
-                      an exposure is a credential env var a grant injects; a listener connects a \
-                      worker to a chat platform; the heartbeat is the built-in recurring task that \
-                      keeps each worker checking its queue"
+                      an exposure is a credential env var a grant injects; a listener connects \
+                      this deployment's bot to a chat platform, declared with `listen` on its \
+                      connection"
     )]
     Server {
         #[command(subcommand)]
@@ -803,25 +803,30 @@ async fn talk_bare(idle: u64) -> Result<(), Box<dyn std::error::Error>> {
     run::session::talk("", idle).await
 }
 
-/// Where each pre-clap command lives now. Kept until the muscle memory fades.
+/// Where each retired command lives now. Kept until the muscle memory fades.
+/// Every target here must be a command the current grammar actually accepts:
+/// pointing at another retired name is a dead end that costs two attempts
+/// instead of one.
 fn legacy_pointer(first: &str) -> Option<&'static str> {
     Some(match first {
-        "imp" => "roster worker <add|ls|show|trust|run|chat|task|knowledge>  (imps are now workers)",
+        "imp" | "worker" => {
+            "roster channel <add|ls|show|trust|run|task|actions|knowledge>  (one channel is one mind)"
+        }
         "serve" => "roster server start",
         "supervise" => "roster server start  (the daemons merged; --cap and --once moved there)",
-        "listen" => "roster server start  (listeners start for every worker with a [channels] entry)",
-        "deploy" => "roster server validate  (config now loads live — there is no deploy step)",
+        "listen" => "roster server start  (a bot's listener starts from `listen` on its connection)",
+        "deploy" => "roster server validate  (config loads live — there is no deploy step)",
         "gates" => "roster server approvals <ls|show|approve|deny>",
         "connect" => "roster connection add <provider>",
-        "create" => "roster worker add <name>",
-        "queue" => "roster worker task <add|relay|ls|show|requeue>",
-        "relay" => "roster worker task relay <worker> \"<message>\"",
-        "knowledge" => "roster worker knowledge <name>",
-        "box" => "roster worker run <name> \"<prompt>\"",
-        "session" => "roster worker chat <name>",
-        "runs" => "roster server runs <ls|show|context|recall>",
+        "create" => "roster channel add <name> <surface-id>",
+        "queue" => "roster channel task <add|relay|ls|show|requeue>",
+        "relay" => "roster channel task relay <channel> \"<message>\"",
+        "knowledge" => "roster channel knowledge <channel>",
+        "box" => "roster channel run <channel> \"<prompt>\"",
+        "session" | "chat" => "roster talk  (one identity — a session is a room, and your shell is one)",
+        "runs" => "roster server runs <ls|show|context>",
         "agent" => {
-            "roster worker <run|chat>, roster server runs  (sessions belong to workers; the log to the server)"
+            "roster talk / roster channel run, roster server runs  (sessions belong to rooms; the log to the server)"
         }
         _ => return None,
     })

@@ -1,4 +1,4 @@
-//! `roster worker task` — file, list, and inspect tasks: the human window
+//! `roster channel task` — file, list, and inspect tasks: the human window
 //! into the TMS partition (docs/work.md).
 
 use crate::util::BErr;
@@ -27,7 +27,7 @@ pub fn add(worker: &str, ceiling: f64, proactive: bool, prompt: String) -> Resul
     .map_err(|e| e.to_string())?;
     println!("queued {} for {} ({kind})", t.id, t.worker);
     if gateway_up_quick() {
-        println!("watch it: roster worker task show {}", t.id);
+        println!("watch it: roster channel task show {}", t.id);
     } else {
         println!("note: the server isn't running — this task will wait (roster server start)");
     }
@@ -197,7 +197,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if tasks.is_empty() && recurring.is_empty() && recent.is_empty() {
         let name = worker.unwrap_or("<worker>");
         println!(
-            "no tasks{} — file one: roster worker task add {name} \"<prompt>\"",
+            "no tasks{} — file one: roster channel task add {name} \"<prompt>\"",
             worker.map(|w| format!(" for {w}")).unwrap_or_default()
         );
         return Ok(());
@@ -265,7 +265,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
             );
         }
     }
-    println!("\nfull history: roster server runs ls   one task: roster worker task show <id>");
+    println!("\nfull history: roster server runs ls   one task: roster channel task show <id>");
     Ok(())
 }
 

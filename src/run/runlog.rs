@@ -533,7 +533,7 @@ mod tests {
         start("2026-07-19-10-00-00-aaaa", "dobby", "task", None).unwrap();
         assert_eq!(
             paths::run_dir("2026-07-19-10-00-00-aaaa"),
-            paths::worker_runs_dir("dobby").join("2026-07-19-10-00-00-aaaa")
+            paths::channel_runs_dir("dobby").join("2026-07-19-10-00-00-aaaa")
         );
         assert_eq!(load("2026-07-19-10-00-00-aaaa").unwrap().worker, "dobby");
 

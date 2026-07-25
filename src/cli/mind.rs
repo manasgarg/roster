@@ -136,7 +136,7 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
             knowledge_head(name).unwrap_or_else(|| "-".into())
         );
     }
-    println!("\ntrust: roster worker trust {name}   work: roster worker task ls {name}");
+    println!("\ntrust: roster channel actions {name}   work: roster channel task ls {name}");
     authoritative(bad_config)
 }
 
@@ -164,7 +164,7 @@ pub fn restore(name: &str, from: Option<&str>, list: bool) -> Result<(), BErr> {
         return Ok(());
     }
     let (src, undo) = crate::mind::store::restore(name, from)?;
-    let dest = crate::paths::worker_store_dir(name);
+    let dest = crate::paths::channel_store_dir(name);
     println!("restored {} from {}", dest.display(), src.display());
     match undo {
         Some(u) => println!(

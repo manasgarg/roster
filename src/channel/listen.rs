@@ -136,7 +136,7 @@ impl ListenerLock {
         } else {
             format!("{worker}.{platform}")
         };
-        Self::acquire_path(worker, platform, paths::worker_listener_lock(&lock_name))
+        Self::acquire_path(worker, platform, paths::listener_lock(&lock_name))
     }
 
     fn acquire_path(worker: &str, platform: &str, path: PathBuf) -> Result<Self, BErr> {

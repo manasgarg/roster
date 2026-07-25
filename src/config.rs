@@ -573,7 +573,7 @@ pub fn load() -> Result<Loaded, Vec<String>> {
             // recurring templates in its task partition.
             if w.get("trigger").is_some() {
                 errors.push(format!(
-                    "{name}: [[trigger]] has retired — set heartbeat = \"30m\" and move cadences into the worker's recurring tasks (talk to it, or roster worker task ls)"
+                    "{name}: [[trigger]] has retired — move cadences into this room's own recurring templates (talk to it, or roster channel task ls {name})"
                 ));
             }
             // `heartbeat` is retired: the pulse is the dispatch loop's own

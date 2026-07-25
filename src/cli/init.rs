@@ -145,8 +145,14 @@ pub fn run() -> Result<(), BErr> {
         ),
     }
     println!(
-        "\nnext: edit {} (grants, actions, budgets), then\n  roster worker add <name>\n  roster connection add anthropic   (a model credential — workers need one)\n  roster server validate\n  roster server start",
-        org.display()
+        "\nnext: edit {} (grants, actions, budgets) and {} (who this deployment is), then\n  \
+         roster connection add anthropic          (a model credential — every run needs one)\n  \
+         roster connection add discord            (the bot, and its listener)\n  \
+         roster channel add <name> <surface-id>   (a room to serve)\n  \
+         roster server validate\n  \
+         roster server start",
+        org.display(),
+        identity.display()
     );
     println!(
         "tip: `git init {}` gives your governance config a reviewable history",

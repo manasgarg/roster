@@ -113,7 +113,7 @@ pub fn push(worker: &str, run_id: &str, head: &str) -> Result<PushOutcome, Strin
     if !head.bytes().all(|b| b.is_ascii_hexdigit()) || head.len() != 40 {
         return Err("head must be a full commit sha".into());
     }
-    let repo = paths::worker_skills_dir(worker).join("repo.git");
+    let repo = paths::channel_skills_dir(worker).join("repo.git");
     if head_of(&repo).is_err() {
         return Err("this worker has no skills repository".into());
     }
@@ -389,7 +389,7 @@ fn validate_skill_file(path: &Path, text: &str) -> Result<(), String> {
 }
 
 fn ensure_repo(worker: &str) -> Result<PathBuf, String> {
-    let dir = paths::worker_skills_dir(worker);
+    let dir = paths::channel_skills_dir(worker);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let repo = dir.join("repo.git");
     let _lease = acquire_lease(&lane_lock_path(&repo))?;

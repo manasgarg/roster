@@ -35,7 +35,7 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
     ("approvals", "approve", &["id"], "approve and execute"),
     ("approvals", "deny", &["id"], "record the refusal"),
     ("task", "ls", &[], "tasks, newest first"),
-    ("task", "add", &["prompt"], "file a task for this worker"),
+    ("task", "add", &["prompt"], "file a task for this room"),
     ("task", "show", &["id"], "one task: state, gates, prompt"),
     (
         "task",
@@ -43,7 +43,7 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
         &["id"],
         "put a stuck task back to waiting",
     ),
-    ("runs", "ls", &[], "this worker's recent sessions"),
+    ("runs", "ls", &[], "this room's recent sessions"),
     ("runs", "show", &["run"], "one session's record"),
     ("channel", "show", &[], "this channel's settings"),
     ("channel", "trust", &[], "participants here may administer"),
@@ -61,19 +61,9 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("purpose", "show", &[], "this channel's purpose"),
     ("purpose", "set", &["text"], "set this channel's purpose"),
-    (
-        "worker",
-        "show",
-        &[],
-        "this worker: tasks, approvals, memory",
-    ),
-    (
-        "worker",
-        "trust",
-        &[],
-        "per-action trust and earned history",
-    ),
-    ("identity", "show", &[], "the worker's fixed identity"),
+    ("status", "", &[], "this room at a glance: tasks, approvals"),
+    ("actions", "", &[], "per-action trust and earned history"),
+    ("identity", "show", &[], "this deployment's fixed identity"),
 ];
 
 fn usage(cmd: &str, sub: &str, args: &[&str]) -> String {
@@ -107,6 +97,7 @@ fn canonical(cmd: &str) -> &str {
     match cmd {
         "gates" => "approvals",
         "queue" => "task",
+        "worker" => "status",
         other => other,
     }
 }
@@ -573,7 +564,7 @@ pub async fn run(
                 Err(e) => format!("Could not set purpose: {e}"),
             }
         }
-        ("worker", "show") => {
+        ("status", "") => {
             if rank < 2 {
                 return denied("server admins");
             }
@@ -599,10 +590,10 @@ pub async fn run(
                 .filter(|g| g.state == "pending")
                 .count();
             format!(
-                "{worker}\ntasks: {queue_line}\npending approval: {gates}\nfull detail: roster worker show {worker}"
+                "{worker}\ntasks: {queue_line}\npending approval: {gates}\nfull detail: roster channel show {worker}"
             )
         }
-        ("worker", "trust") => {
+        ("actions", "") => {
             if rank < 2 {
                 return denied("server admins");
             }
@@ -624,7 +615,7 @@ pub async fn run(
                 format!("{worker} has no action grants — it can propose nothing.")
             } else {
                 format!(
-                    "{worker}'s action trust:\n{}\nrules and promotion: roster worker trust {worker}",
+                    "{worker}'s action trust:\n{}\nrules and promotion: roster channel actions {worker}",
                     lines.join("\n")
                 )
             }

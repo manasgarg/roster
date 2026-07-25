@@ -1,4 +1,4 @@
-//! `roster worker task relay` — the inbound edge. A message arriving from a
+//! `roster channel task relay` — the inbound edge. A message arriving from a
 //! channel (Discord, email) is turned into a TASK, never executed inline and
 //! never obeyed as a command (D12: inbound is content, spoofable; channels
 //! relay, they don't act). The transport (a Discord bot, an email webhook) is

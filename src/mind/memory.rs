@@ -59,7 +59,7 @@ pub fn load_policy(worker: &str) -> MemoryPolicy {
 /// store, so a room's record travels with the room and not with the worker
 /// (docs/plans/channel-scoped-memory.md).
 pub fn memory_file(worker: &str, _channel_id: &str) -> PathBuf {
-    paths::worker_store_dir(paths::short_worker(worker))
+    paths::channel_store_dir(paths::short_worker(worker))
         .join("memory")
         .join("memory.jsonl")
 }

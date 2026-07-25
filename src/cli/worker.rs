@@ -121,7 +121,7 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
     if json {
         let out = serde_json::json!({
             "name": name,
-            "spec": paths::worker_dir(name).join("worker.toml").display().to_string(),
+            "spec": paths::channel_spec_file(name).display().to_string(),
             "queue": counts,
             "gates_pending": pending.iter().map(|g| serde_json::json!({"id": g.id, "intent": g.intent})).collect::<Vec<_>>(),
             "budget": balances.iter().map(|(l, used)| serde_json::json!({
@@ -135,14 +135,19 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
     }
 
     println!("worker    {name}");
+    // A channel's spec is optional — most rooms run on deployment policy and
+    // have no file at all — so say which case this is rather than print a
+    // path that does not exist. The identity is the deployment's, one file
+    // for every room.
+    let spec = paths::channel_spec_file(name);
     println!(
         "spec      {}",
-        paths::worker_dir(name).join("worker.toml").display()
+        match spec.is_file() {
+            true => spec.display().to_string(),
+            false => format!("{} (none — deployment policy)", spec.display()),
+        }
     );
-    println!(
-        "identity  {}",
-        paths::worker_dir(name).join("identity.md").display()
-    );
+    println!("identity  {}", paths::identity_file().display());
     let queue_line = if counts.is_empty() {
         "empty".to_string()
     } else {

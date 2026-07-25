@@ -218,6 +218,48 @@ fn merge_surface_material(name: &str, sid: &str) {
     if src_purpose.is_file() && !dst_purpose.exists() {
         let _ = std::fs::rename(&src_purpose, &dst_purpose);
     }
+
+    merge_store(&src_dir.join("store"), &dst_dir.join("store"));
+}
+
+/// Fold a departing surface's store into the channel's.
+///
+/// Linking joins two conversations into one mind, and a mind with two stores
+/// is not one mind: without this the run mounts the channel's store and the
+/// member's own accumulated work is simply gone from view — present on disk,
+/// unreachable from the box. Entries move one by one so a name that exists
+/// on both sides is preserved rather than overwritten; what could not be
+/// placed stays where it is, under a marked directory, because losing a
+/// worker's files to a rename is worse than leaving them somewhere findable.
+fn merge_store(src: &std::path::Path, dst: &std::path::Path) {
+    if !src.is_dir() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dst);
+    let mut stranded = false;
+    for entry in std::fs::read_dir(src).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let target = dst.join(&name);
+        if target.exists() {
+            // Same name on both sides: keep the incoming one beside it rather
+            // than merging directories the worker organized differently.
+            let tagged = dst.join(format!("{}.linked", name.to_string_lossy()));
+            if tagged.exists() || std::fs::rename(entry.path(), &tagged).is_err() {
+                stranded = true;
+            }
+        } else if std::fs::rename(entry.path(), &target).is_err() {
+            stranded = true;
+        }
+    }
+    if stranded {
+        eprintln!(
+            "channel link: some of {} could not be folded into {} — it is still there",
+            src.display(),
+            dst.display()
+        );
+    } else {
+        let _ = std::fs::remove_dir(src);
+    }
 }
 
 /// Every channel the registry names, in slug order.
@@ -420,6 +462,11 @@ mod tests {
             "900",
             &serde_json::json!({ "ts": "2026-07-01T09:00:00Z", "content": "earlier" }),
         );
+        // A store the surface accumulated before it was ever linked.
+        let notes = crate::paths::channel_store_dir("900").join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("kept.md"), "keep me").unwrap();
+
         link("manas", &["term-manas-dobby".into(), "900".into()]).unwrap();
         assert_eq!(logical_of("900"), "manas");
         assert_eq!(logical_of("term-manas-dobby"), "manas");
@@ -439,6 +486,15 @@ mod tests {
         assert!(crate::paths::channel_dir("900")
             .join("messages.jsonl.linked")
             .is_file());
+        // The member's store folds in too: linking makes one mind, and a
+        // mind whose accumulated work is stranded in a directory no run
+        // mounts is not one mind.
+        assert_eq!(
+            std::fs::read_to_string(crate::paths::channel_store_dir("manas").join("notes/kept.md"))
+                .unwrap(),
+            "keep me"
+        );
+        assert!(!crate::paths::channel_store_dir("900").exists());
         crate::channel::discord::persist_message(
             "900",
             &serde_json::json!({ "ts": "2026-07-01T11:00:00Z", "content": "after" }),

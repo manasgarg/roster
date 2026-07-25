@@ -217,7 +217,21 @@ fn read_partition(worker: &str) -> Partition {
         }
     };
     match serde_json::from_str::<Partition>(&text) {
-        Ok(p) => p,
+        // The partition IS the identity: stamp it over whatever the records
+        // say. `worker` is self-description carried inside the document, and
+        // after the home-room migration it still names the worker a task was
+        // filed for — a subject that no longer exists. Trusting it would run
+        // the task against a phantom channel of that name, with an empty
+        // store and the wrong subject.
+        Ok(mut p) => {
+            for t in &mut p.tasks {
+                t.worker = worker.to_string();
+            }
+            for r in &mut p.recurring {
+                r.worker = worker.to_string();
+            }
+            p
+        }
         Err(e) => {
             // Corrupt JSON (e.g. a zero-length file after power loss). Never coerce
             // this to an empty partition and save over it — that is silent total

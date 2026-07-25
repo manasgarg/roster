@@ -106,8 +106,10 @@ pub struct Recurring {
     pub tags: Tags,
     #[serde(default)]
     pub context: Value,
-    /// Host-owned (the heartbeat); `set_tasks` cannot touch it.
-    #[serde(default)]
+    /// Retired: nothing sets this, and a room owns every template in its own
+    /// partition. Kept so partitions written before the heartbeat was deleted
+    /// still deserialize, and skipped on write so it drains itself.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub system: bool,
 }
 
@@ -144,6 +146,10 @@ fn default_recurring_ceiling() -> f64 {
 }
 fn tags_empty(t: &Tags) -> bool {
     t.provider.is_none() && t.channel.is_none() && t.user.is_none()
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Task {
@@ -599,26 +605,13 @@ pub fn set_tasks(
         }
     }
 
-    // System templates (the heartbeat) are host-owned, byte for byte.
+    // Every recurring template belongs to the room whose partition holds it.
+    // Nothing produces a host-owned one — the heartbeat that was the only
+    // such template is gone (docs/plans/one-identity-one-room.md) — and the
+    // guard that used to protect it now only strands the migrated leftover,
+    // making a room unable to retire its own schedule.
     let new_rec_ids: HashSet<String> = recurring.iter().map(|r| r.id.clone()).collect();
-    for old in current.recurring.iter().filter(|r| r.system) {
-        match recurring.iter().find(|r| r.id == old.id) {
-            Some(new) if new == old => {}
-            _ => {
-                return Err(reject(
-                    format!("recurring {} is system-owned and cannot change", old.id),
-                    &current,
-                ))
-            }
-        }
-    }
     for r in recurring.iter() {
-        if r.system && !current.recurring.iter().any(|o| o.id == r.id && o.system) {
-            return Err(reject(
-                format!("recurring {}: system entries are host-owned", r.id),
-                &current,
-            ));
-        }
         if parse_schedule(&r.schedule).is_none() {
             return Err(reject(
                 format!(
@@ -737,7 +730,7 @@ pub fn set_tasks(
             }
         }
     }
-    for old in current.recurring.iter().filter(|r| !r.system) {
+    for old in current.recurring.iter() {
         if !new_rec_ids.contains(old.id.as_str()) {
             if let Ok(record) = serde_json::to_value(old) {
                 journal_append(worker, "retired", record);

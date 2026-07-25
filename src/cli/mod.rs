@@ -9,6 +9,7 @@ pub mod connections;
 pub mod create;
 pub mod init;
 pub mod knowledge;
+pub mod migrate;
 pub mod runs;
 pub mod server;
 pub mod task;

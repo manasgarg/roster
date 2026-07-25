@@ -206,6 +206,89 @@ pub fn worker_gates_resolved_dir(worker: &str) -> PathBuf {
     worker_data_dir(worker).join("gates").join("resolved")
 }
 
+// ── data: one channel's whole footprint (one subtree = one mind) ─────────────
+//
+// The target layout of docs/plans/one-identity-one-room.md. Everything the
+// model writes is keyed by channel slug; what the operator authors stays
+// deployment-wide in config/. These live beside the channel's conversation
+// record — history, purpose, files — because they are the same entity.
+//
+// Minted here ahead of their readers: the migration writes this layout
+// now, and the runtime is flipped onto it in the commit that unhides
+// `roster migrate`. The allows come off with that flip.
+
+/// The channel's durable store, mounted rw at `$HOME/store` in every run
+/// that channel owns. Replaces both the worker store and the second-layer
+/// channel store: there is only one layer now.
+pub fn channel_store_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("store")
+}
+
+/// A conversation's memory of its people, inside its own store.
+#[allow(dead_code)]
+pub fn channel_memory_file(slug: &str) -> PathBuf {
+    channel_store_dir(slug).join("memory").join("memory.jsonl")
+}
+
+pub fn channel_store_snapshots_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("store-snapshots")
+}
+
+/// The TMS partition document (docs/work.md), per channel.
+#[allow(dead_code)]
+pub fn channel_tasks_file(slug: &str) -> PathBuf {
+    channel_dir(slug).join("tasks").join("tasks.json")
+}
+
+#[allow(dead_code)]
+pub fn channel_tasks_journal(slug: &str) -> PathBuf {
+    channel_dir(slug).join("tasks").join("journal.jsonl")
+}
+
+#[allow(dead_code)]
+pub fn channel_journal_file(slug: &str) -> PathBuf {
+    channel_dir(slug).join("journal").join("events.jsonl")
+}
+
+#[allow(dead_code)]
+pub fn channel_gates_pending_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("gates").join("pending")
+}
+
+#[allow(dead_code)]
+pub fn channel_gates_resolved_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("gates").join("resolved")
+}
+
+#[allow(dead_code)]
+pub fn channel_knowledge_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("knowledge")
+}
+
+#[allow(dead_code)]
+pub fn channel_skills_dir(slug: &str) -> PathBuf {
+    channel_dir(slug).join("skills")
+}
+
+/// Registries that are genuinely global, kept OUT of `data/channels/` so a
+/// `read_dir` there returns exactly the channel set and nothing else. Every
+/// enumerator — dispatch, gates, the CLI — walks that directory; leaving
+/// loose JSON beside the channels means each one carries a filter, and one
+/// of them eventually forgets.
+pub fn channel_index_dir() -> PathBuf {
+    data_root().join("channel-index")
+}
+
+/// slug → member surface ids.
+pub fn channel_links_file() -> PathBuf {
+    channel_index_dir().join("links.json")
+}
+
+/// Per-channel trust and response mode, keyed by slug.
+pub fn channel_settings_file() -> PathBuf {
+    channel_index_dir().join("settings.json")
+}
+
 // ── data: channels and the permanent record ──────────────────────────────────
 
 pub fn channels_dir() -> PathBuf {

@@ -12,10 +12,10 @@
 use crate::action::ActionPolicy;
 use crate::gateway::budget::BudgetPolicy;
 use crate::gateway::schema::Policy;
+use crate::mind::context::{CompiledContextPolicy, ContextPolicy};
+use crate::mind::memory::{CompiledMemoryPolicy, MemoryPolicy};
+use crate::mind::storage::{CompiledStoragePolicy, StoragePolicy};
 use crate::paths;
-use crate::worker::context::{CompiledContextPolicy, ContextPolicy};
-use crate::worker::memory::{CompiledMemoryPolicy, MemoryPolicy};
-use crate::worker::storage::{CompiledStoragePolicy, StoragePolicy};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -488,10 +488,8 @@ pub fn load() -> Result<Loaded, Vec<String>> {
             }
             match storage_policy(&w, Some(&default_storage)) {
                 Ok(storage) => {
-                    match crate::worker::storage::validate_worker_overlay(
-                        &default_storage,
-                        &storage,
-                    ) {
+                    match crate::mind::storage::validate_worker_overlay(&default_storage, &storage)
+                    {
                         Ok(()) => {
                             worker_storage.insert(name.clone(), storage);
                         }
@@ -1541,7 +1539,7 @@ fn storage_policy(
     merge_json(&mut merged, overlay);
     let policy: StoragePolicy = serde_json::from_value(merged)
         .map_err(|error| format!("storage policy is invalid: {error}"))?;
-    crate::worker::storage::validate(&policy)
+    crate::mind::storage::validate(&policy)
         .map_err(|error| format!("storage policy is invalid: {error}"))?;
     Ok(policy)
 }
@@ -1595,7 +1593,7 @@ pub fn validate_worker_spec(name: &str, text: &str) -> Vec<String> {
     match storage_policy(&w, Some(&default_storage)) {
         Ok(storage) => {
             if let Err(e) =
-                crate::worker::storage::validate_worker_overlay(&default_storage, &storage)
+                crate::mind::storage::validate_worker_overlay(&default_storage, &storage)
             {
                 errors.push(format!("[knowledge]: {e}"));
             }

@@ -192,7 +192,7 @@ fn spawn_sink<F: FnMut(String) + Send + 'static>(
 fn spawn_session(
     worker: &str,
     idle: u64,
-    context: crate::worker::memory::RunContext,
+    context: crate::mind::memory::RunContext,
     reply_tx: tokio::sync::mpsc::Sender<String>,
     info_tx: tokio::sync::mpsc::Sender<String>,
 ) -> (
@@ -206,7 +206,7 @@ fn spawn_session(
         let note = match boxed::run_session(
             &worker,
             &run_id,
-            crate::worker::context::RunSurface::TermSession,
+            crate::mind::context::RunSurface::TermSession,
             context,
             rx,
             idle,
@@ -241,7 +241,7 @@ fn spawn_session(
 /// naming convention. Ambiguity (several) falls back to the plain name.
 fn operator_room(user: &str) -> String {
     let plain = format!("term-{user}");
-    let known = crate::worker::names();
+    let known = crate::mind::names();
     if known.contains(&plain) {
         return plain;
     }
@@ -264,7 +264,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     let channel_id = match worker.is_empty() {
         true => operator_room(&user),
         false => {
-            crate::worker::require_worker(worker)?;
+            crate::mind::require_worker(worker)?;
             worker.to_string()
         }
     };
@@ -276,7 +276,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     // The terminal is a surface; linked, its conversation is the logical
     // channel's — same history, same purpose, same store.
     let logical = crate::channel::links::logical_of(&channel_id);
-    let context = crate::worker::memory::RunContext {
+    let context = crate::mind::memory::RunContext {
         provider: "term".into(),
         channel_id: Some(logical.clone()),
         surface_id: Some(channel_id.clone()),
@@ -287,7 +287,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
         is_dm: true,
         inbound: false,
         // a terminal turn in the operator's own channel: conversation content is present.
-        exposure: crate::worker::memory::Exposure::Conversation,
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
 
     let (reply_tx, reply_rx) = tokio::sync::mpsc::channel::<String>(32);

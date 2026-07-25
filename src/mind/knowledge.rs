@@ -6,9 +6,9 @@
 //! so `git log main` stays the audit trail. Divergence is always resolved in
 //! the box (fetch/rebase/push again) — the host never merges content.
 
+use crate::mind::storage::KnowledgePolicy;
 use crate::paths;
 use crate::run::runlog::KnowledgeRunRecord;
-use crate::worker::storage::KnowledgePolicy;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
@@ -139,7 +139,7 @@ pub fn boundary_applies(worker: &str) -> bool {
     if safe_component(worker, "worker").is_err() {
         return true; // fail closed: a malformed name never disables the scan
     }
-    crate::worker::storage::load(worker).knowledge.enabled && !gated_specs(worker).is_empty()
+    crate::mind::storage::load(worker).knowledge.enabled && !gated_specs(worker).is_empty()
 }
 
 /// What a landed push did, reported back to the box as the action result.
@@ -189,12 +189,12 @@ struct FileData {
 pub fn provision(
     worker: &str,
     run_id: &str,
-    context: &crate::worker::memory::RunContext,
+    context: &crate::mind::memory::RunContext,
 ) -> Result<RunStorage, String> {
     let worker = short_worker(worker);
     safe_component(worker, "worker")?;
     safe_component(run_id, "run id")?;
-    let policy = crate::worker::storage::load(worker);
+    let policy = crate::mind::storage::load(worker);
 
     if !policy.knowledge.enabled {
         crate::run::runlog::attach_storage(run_id, Default::default())?;
@@ -328,7 +328,7 @@ pub fn push(
         .find(|s| s.connection == connection)
         .map(|s| s.bare)
         .ok_or_else(|| format!("no gated repo connection \"{connection}\" for this worker"))?;
-    let policy = crate::worker::storage::load(worker).knowledge;
+    let policy = crate::mind::storage::load(worker).knowledge;
     match push_inner(
         worker,
         run_id,
@@ -356,7 +356,7 @@ pub fn push(
                 None,
                 Some(&error),
             );
-            let _ = crate::worker::journal::append_required(
+            let _ = crate::mind::journal::append_required(
                 &journal_worker(worker),
                 run_id,
                 "knowledge-push-refused",
@@ -485,8 +485,8 @@ fn push_inner(
 
     // Validate what changed (the already-landed history was validated when it
     // landed): file contents, secrets, and the person-space boundary scan.
-    let context = crate::worker::memory::load_run_context(run_id);
-    let markers = crate::worker::boundary::participant_markers(&context);
+    let context = crate::mind::memory::load_run_context(run_id);
+    let markers = crate::mind::boundary::participant_markers(&context);
     let mut files = 0usize;
     let mut deletions = 0usize;
     for line in git_dir(&q, &["diff", "--raw", "--no-renames", &main, "refs/q/head"])?.lines() {
@@ -505,7 +505,7 @@ fn push_inner(
         let bytes = git_dir_bytes(&q, &["cat-file", "blob", dst_sha])?;
         validate_text_file(Path::new(path), &bytes, policy)?;
         if let Ok(text) = std::str::from_utf8(&bytes) {
-            if let Some(hit) = crate::worker::boundary::scan(text, &markers, false) {
+            if let Some(hit) = crate::mind::boundary::scan(text, &markers, false) {
                 return Err(format!(
                     "{path} references a conversation participant (\"{hit}\") — that belongs in memory, not in knowledge"
                 ));
@@ -545,7 +545,7 @@ fn push_inner(
     let _ = git_dir(&repo, &["update-ref", "-d", &incoming]);
     advance.map_err(|_| stale(&head_of(&repo).unwrap_or_default()))?;
 
-    crate::worker::journal::append_required(
+    crate::mind::journal::append_required(
         &journal_worker(worker),
         run_id,
         "knowledge-pushed",
@@ -582,7 +582,7 @@ pub fn backstop(checkout: &Checkout) {
             None,
             Some(&error),
         );
-        let _ = crate::worker::journal::append_required(
+        let _ = crate::mind::journal::append_required(
             &journal_worker(&checkout.worker),
             &checkout.run_id,
             "knowledge-backstop-failed",
@@ -668,7 +668,7 @@ fn backstop_inner(checkout: &Checkout) -> Result<(), String> {
         None,
         None,
     )?;
-    crate::worker::journal::append_required(
+    crate::mind::journal::append_required(
         &journal_worker(&checkout.worker),
         &checkout.run_id,
         "knowledge-backstopped",
@@ -1292,7 +1292,7 @@ mod tests {
         initialize("dobby").unwrap();
         crate::run::runlog::start("run1", "dobby", "task", None).unwrap();
         let storage =
-            provision("dobby", "run1", &crate::worker::memory::RunContext::clean()).unwrap();
+            provision("dobby", "run1", &crate::mind::memory::RunContext::clean()).unwrap();
         let co = storage.repos.first().unwrap();
         assert_eq!(co.connection, "knowledge");
         assert!(co.writable);
@@ -1334,7 +1334,7 @@ mod tests {
         // A second run provisioned earlier goes stale, rebases, lands.
         crate::run::runlog::start("run2", "dobby", "task", None).unwrap();
         let storage2 =
-            provision("dobby", "run2", &crate::worker::memory::RunContext::clean()).unwrap();
+            provision("dobby", "run2", &crate::mind::memory::RunContext::clean()).unwrap();
         let co2 = storage2.repos.first().unwrap();
         // Pretend run2 cloned before run1 landed: rewind its view of main.
         let old_main = run_git(&co2.path, &["rev-list", "--max-parents=0", "HEAD"]).unwrap();
@@ -1406,7 +1406,7 @@ mod tests {
         let storage3 = provision(
             "dobby",
             "run3",
-            &crate::worker::memory::RunContext::assume_interaction(),
+            &crate::mind::memory::RunContext::assume_interaction(),
         )
         .unwrap();
         assert!(!storage3.repos.first().unwrap().writable);

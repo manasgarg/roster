@@ -62,24 +62,24 @@ pub async fn run_once(worker: &str, ceiling_min: f64, prompt: String) -> Result<
     if prompt.trim().is_empty() {
         return Err("worker run needs a prompt".into());
     }
-    crate::worker::require_worker(worker)?;
+    crate::mind::require_worker(worker)?;
     let worker = worker.to_string();
 
     let run_id = new_run_id();
     // `roster run`: an operator's direct invocation carries no conversation.
-    let run_context = crate::worker::memory::RunContext::clean();
+    let run_context = crate::mind::memory::RunContext::clean();
     crate::run::runlog::start(&run_id, &worker, "box", None)?;
-    if let Err(error) = crate::worker::memory::save_run_context(&run_id, &run_context) {
+    if let Err(error) = crate::mind::memory::save_run_context(&run_id, &run_context) {
         crate::run::runlog::fail(&run_id, Some(&error));
         return Err(error.into());
     }
-    let request = crate::worker::context::ContextRequest {
+    let request = crate::mind::context::ContextRequest {
         run_id: run_id.clone(),
-        phase: crate::worker::context::ContextPhase::Start,
-        surface: crate::worker::context::RunSurface::DirectBox,
+        phase: crate::mind::context::ContextPhase::Start,
+        surface: crate::mind::context::RunSurface::DirectBox,
         worker: worker.clone(),
         run_context: run_context.clone(),
-        task: Some(crate::worker::context::TaskInput {
+        task: Some(crate::mind::context::TaskInput {
             task_id: None,
             origin: "direct".into(),
             text: prompt,
@@ -89,7 +89,7 @@ pub async fn run_once(worker: &str, ceiling_min: f64, prompt: String) -> Result<
         message: None,
         history: Vec::new(),
     };
-    let compiled = match crate::worker::context::compile_and_trace(&request) {
+    let compiled = match crate::mind::context::compile_and_trace(&request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(&run_id, Some(&error.to_string()));
@@ -151,7 +151,7 @@ enum Engine {
 pub struct SessionMessage {
     pub text: String,
     pub author_label: String,
-    pub context: crate::worker::memory::RunContext,
+    pub context: crate::mind::memory::RunContext,
     pub history: Vec<serde_json::Value>,
 }
 
@@ -163,7 +163,7 @@ pub struct RunSpec<'a> {
     /// Empty for runs with no queued task behind them.
     pub task_id: &'a str,
     pub ceiling_min: f64,
-    pub run_context: &'a crate::worker::memory::RunContext,
+    pub run_context: &'a crate::mind::memory::RunContext,
 }
 
 /// Run one box session for a queued task (the supervisor's entry point). Same
@@ -171,20 +171,20 @@ pub struct RunSpec<'a> {
 /// the task id into the box so proposed actions carry their provenance.
 pub async fn dispatch(
     spec: RunSpec<'_>,
-    task: crate::worker::context::TaskInput,
+    task: crate::mind::context::TaskInput,
 ) -> Result<Outcome, BErr> {
     crate::run::runlog::start(spec.run_id, spec.worker, "task", Some(spec.task_id))?;
-    let request = crate::worker::context::ContextRequest {
+    let request = crate::mind::context::ContextRequest {
         run_id: spec.run_id.to_string(),
-        phase: crate::worker::context::ContextPhase::Start,
-        surface: crate::worker::context::RunSurface::QueuedTask,
+        phase: crate::mind::context::ContextPhase::Start,
+        surface: crate::mind::context::RunSurface::QueuedTask,
         worker: spec.worker.to_string(),
         run_context: spec.run_context.clone(),
         task: Some(task),
         message: None,
         history: Vec::new(),
     };
-    let compiled = match crate::worker::context::compile_and_trace(&request) {
+    let compiled = match crate::mind::context::compile_and_trace(&request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(spec.run_id, Some(&error.to_string()));
@@ -284,7 +284,7 @@ pub fn new_run_id() -> String {
 }
 
 async fn run_box(
-    compiled: &crate::worker::context::CompiledContext,
+    compiled: &crate::mind::context::CompiledContext,
     spec: &RunSpec<'_>,
 ) -> Result<(String, PathBuf, &'static str, Option<i32>), BErr> {
     let (worker, run_id, task_id, ceiling_min) =
@@ -383,8 +383,8 @@ async fn run_box(
 pub async fn run_session(
     worker: &str,
     run_id: &str,
-    surface: crate::worker::context::RunSurface,
-    start_context: crate::worker::memory::RunContext,
+    surface: crate::mind::context::RunSurface,
+    start_context: crate::mind::memory::RunContext,
     mut rx: tokio::sync::mpsc::Receiver<SessionMessage>,
     idle_secs: u64,
     reply_tx: Option<tokio::sync::mpsc::Sender<String>>,
@@ -392,13 +392,13 @@ pub async fn run_session(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
     crate::run::runlog::start(run_id, worker, "session", None)?;
-    if let Err(error) = crate::worker::memory::save_run_context(run_id, &start_context) {
+    if let Err(error) = crate::mind::memory::save_run_context(run_id, &start_context) {
         crate::run::runlog::fail(run_id, Some(&error));
         return Err(error.into());
     }
-    let start_request = crate::worker::context::ContextRequest {
+    let start_request = crate::mind::context::ContextRequest {
         run_id: run_id.to_string(),
-        phase: crate::worker::context::ContextPhase::Start,
+        phase: crate::mind::context::ContextPhase::Start,
         surface: surface.clone(),
         worker: worker.to_string(),
         run_context: start_context.clone(),
@@ -406,7 +406,7 @@ pub async fn run_session(
         message: None,
         history: Vec::new(),
     };
-    let start = match crate::worker::context::compile_and_trace(&start_request) {
+    let start = match crate::mind::context::compile_and_trace(&start_request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(run_id, Some(&error.to_string()));
@@ -472,7 +472,7 @@ pub async fn run_session(
     // On the terminal surface stdout/stderr ARE the conversation — lifecycle
     // lines would land after the "you> " prompt, so talk announces the
     // session itself and this stays quiet.
-    let announce = !matches!(surface, crate::worker::context::RunSurface::TermSession);
+    let announce = !matches!(surface, crate::mind::context::RunSurface::TermSession);
     if announce {
         eprintln!("session {run_id} [{worker}] started");
     }
@@ -488,8 +488,8 @@ pub async fn run_session(
     // whose text never left the box (below) instead of dropping it silently.
     let chat_surface = matches!(
         surface,
-        crate::worker::context::RunSurface::DiscordSession
-            | crate::worker::context::RunSurface::SlackSession
+        crate::mind::context::RunSurface::DiscordSession
+            | crate::mind::context::RunSurface::SlackSession
     );
     let mut dropped_chars = 0usize;
     let mut turn_sent = false;
@@ -504,20 +504,20 @@ pub async fn run_session(
         // rapid messages become distinct turns (in order) rather than coalescing.
         if !busy {
             if let Some(msg) = pending.pop_front() {
-                if let Err(error) = crate::worker::memory::save_run_context(run_id, &msg.context) {
+                if let Err(error) = crate::mind::memory::save_run_context(run_id, &msg.context) {
                     eprintln!(
                         "session {run_id}: context save failed; message not delivered: {error}"
                     );
                     continue;
                 }
-                let request = crate::worker::context::ContextRequest {
+                let request = crate::mind::context::ContextRequest {
                     run_id: run_id.to_string(),
-                    phase: crate::worker::context::ContextPhase::Turn,
+                    phase: crate::mind::context::ContextPhase::Turn,
                     surface: surface.clone(),
                     worker: worker.to_string(),
                     run_context: msg.context.clone(),
                     task: None,
-                    message: Some(crate::worker::context::MessageInput {
+                    message: Some(crate::mind::context::MessageInput {
                         provider: msg.context.provider.clone(),
                         message_id: msg.context.message_id.clone(),
                         author_label: msg.author_label,
@@ -529,7 +529,7 @@ pub async fn run_session(
                     // everything since.
                     history: if first_turn { msg.history } else { Vec::new() },
                 };
-                let compiled = match crate::worker::context::compile_and_trace(&request) {
+                let compiled = match crate::mind::context::compile_and_trace(&request) {
                     Ok(compiled) => compiled,
                     Err(error) => {
                         eprintln!("session {run_id}: context compilation failed; message not delivered: {error}");
@@ -721,14 +721,14 @@ struct Provisioned {
     session_dir: PathBuf,
     run_dir: PathBuf,
     engine: Engine,
-    storage: crate::worker::knowledge::RunStorage,
+    storage: crate::mind::knowledge::RunStorage,
 }
 
 async fn provision_box(
     worker: &str,
     run_id: &str,
     task_id: &str,
-    run_context: &crate::worker::memory::RunContext,
+    run_context: &crate::mind::memory::RunContext,
     ceiling_min: Option<f64>,
 ) -> Result<Provisioned, BErr> {
     let config = crate::config::snapshot().map_err(|e| format!("config invalid:\n{e}"))?;
@@ -767,11 +767,11 @@ async fn provision_box(
     let session = pihome.join("session");
     std::fs::create_dir_all(&workspace)?;
     std::fs::create_dir_all(&session)?;
-    let store = crate::worker::store::provision(worker)?;
-    let storage = crate::worker::knowledge::provision(worker, run_id, run_context)?;
+    let store = crate::mind::store::provision(worker)?;
+    let storage = crate::mind::knowledge::provision(worker, run_id, run_context)?;
     // Skills are advisory — a provisioning failure degrades the run (no
     // skills mount), never kills it.
-    let skills = match crate::worker::skills::provision(worker, run_id) {
+    let skills = match crate::mind::skills::provision(worker, run_id) {
         Ok(checkout) => Some(checkout),
         Err(error) => {
             eprintln!("run {run_id}: skills provisioning failed — {error}");
@@ -869,13 +869,13 @@ async fn provision_box(
             format!(
                 "{}:{}",
                 skills.path.display(),
-                crate::worker::skills::SKILLS_MOUNT
+                crate::mind::skills::SKILLS_MOUNT
             ),
             "-v".into(),
             format!(
                 "{}:{}:ro",
                 skills.bare.display(),
-                crate::worker::skills::SKILLS_ORIGIN_MOUNT
+                crate::mind::skills::SKILLS_ORIGIN_MOUNT
             ),
         ]);
     }
@@ -1171,14 +1171,14 @@ async fn provision_box(
 fn finalize_storage(
     worker: &str,
     run_id: &str,
-    storage: &mut crate::worker::knowledge::RunStorage,
+    storage: &mut crate::mind::knowledge::RunStorage,
     _clean: bool,
 ) {
     for checkout in &storage.repos {
-        crate::worker::knowledge::backstop(checkout);
+        crate::mind::knowledge::backstop(checkout);
     }
-    let keep = crate::worker::storage::load(worker).store.snapshots;
-    match crate::worker::store::snapshot(worker, Some(run_id), keep) {
+    let keep = crate::mind::storage::load(worker).store.snapshots;
+    match crate::mind::store::snapshot(worker, Some(run_id), keep) {
         Ok(Some(o)) => eprintln!(
             "run {run_id}: store snapshot {} ({} change{})",
             o.dir.file_name().unwrap_or_default().to_string_lossy(),

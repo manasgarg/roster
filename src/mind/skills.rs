@@ -123,7 +123,7 @@ pub fn push(worker: &str, run_id: &str, head: &str) -> Result<PushOutcome, Strin
         .join(PUSH_BUNDLE);
     match push_inner(&repo, &bundle, head) {
         Ok(outcome) => {
-            crate::worker::journal::append_required(
+            crate::mind::journal::append_required(
                 &format!("org/{worker}"),
                 run_id,
                 "skills-pushed",
@@ -136,7 +136,7 @@ pub fn push(worker: &str, run_id: &str, head: &str) -> Result<PushOutcome, Strin
             Ok(outcome)
         }
         Err(error) => {
-            let _ = crate::worker::journal::append_required(
+            let _ = crate::mind::journal::append_required(
                 &format!("org/{worker}"),
                 run_id,
                 "skills-push-refused",

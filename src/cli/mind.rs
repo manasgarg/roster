@@ -1,5 +1,6 @@
-//! `roster worker ls|show|trust` — the fleet, one worker, and its earned
-//! trust. Computed from specs, ledgers, and records — never model-written.
+//! `roster channel show|actions|restore` — one room's whole picture and its
+//! earned trust. Computed from specs, ledgers, and records — never
+//! model-written.
 
 use crate::action;
 use crate::action::gate;
@@ -13,7 +14,7 @@ use crate::work::tms;
 use std::collections::BTreeMap;
 
 fn knowledge_head(worker: &str) -> Option<String> {
-    let repo = crate::worker::knowledge::repo_path(worker).ok()?;
+    let repo = crate::mind::knowledge::repo_path(worker).ok()?;
     let out = std::process::Command::new("git")
         .arg(format!("--git-dir={}", repo.display()))
         .args(["rev-parse", "--short", "HEAD"])
@@ -34,7 +35,7 @@ fn queue_counts(worker: &str) -> BTreeMap<String, usize> {
 }
 
 pub fn show(name: &str, json: bool) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
+    crate::mind::require_worker(name)?;
     // If config doesn't parse, load_budget/load_action_policy all fall
     // back to defaults — "no limits", "every 30m", "no grants" — which would
     // read as fact. Warn loudly and fail the command so an audit can't be misled.
@@ -65,7 +66,7 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
         .filter(|g| g.state == "pending")
         .collect();
     let counts = queue_counts(name);
-    let knowledge = crate::worker::knowledge::repo_path(name).ok();
+    let knowledge = crate::mind::knowledge::repo_path(name).ok();
 
     if json {
         let out = serde_json::json!({
@@ -155,9 +156,9 @@ pub fn restore(
     channel: Option<&str>,
     list: bool,
 ) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
+    crate::mind::require_worker(name)?;
     if list {
-        let snaps = crate::worker::store::list_snapshots(name);
+        let snaps = crate::mind::store::list_snapshots(name);
         if snaps.is_empty() {
             println!("no snapshots yet — they appear after the first writable run");
             return Ok(());
@@ -167,7 +168,7 @@ pub fn restore(
         }
         return Ok(());
     }
-    let (src, undo) = crate::worker::store::restore(name, from, channel)?;
+    let (src, undo) = crate::mind::store::restore(name, from, channel)?;
     let dest = match channel {
         Some(c) => crate::paths::worker_channel_store_dir(name, c),
         None => crate::paths::worker_store_dir(name),
@@ -189,7 +190,7 @@ pub fn restore(
 /// the owner's ladder rules, and the earned history behind them. Trust is never
 /// set here — it is earned through gate outcomes; grants live in the specs.
 pub fn trust(name: &str, json: bool) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
+    crate::mind::require_worker(name)?;
     // A broken config makes load_action_policy() return an empty policy, so an
     // admin auditing what a worker may do would read "no grants" as fact. Warn
     // and fail rather than fabricate the answer.

@@ -586,7 +586,7 @@ pub fn set_tasks(
     base_version: u64,
     mut tasks: Vec<Task>,
     mut recurring: Vec<Recurring>,
-    ctx: &crate::worker::memory::RunContext,
+    ctx: &crate::mind::memory::RunContext,
 ) -> Result<Partition, SetRejection> {
     let _guard = lock_worker(worker).map_err(|e| SetRejection {
         reason: format!("could not lock the task document: {e}"),
@@ -779,7 +779,7 @@ pub fn set_tasks(
     // protect gated repos (a filed task later runs clean-room with writable
     // clones) — a worker granted none has nothing to protect, and the scan
     // does not engage.
-    if ctx.carries_interaction() && crate::worker::knowledge::boundary_applies(worker) {
+    if ctx.carries_interaction() && crate::mind::knowledge::boundary_applies(worker) {
         for (id, prompt, old_prompt) in tasks
             .iter()
             .map(|t| {
@@ -798,7 +798,7 @@ pub fn set_tasks(
             }))
         {
             if old_prompt.as_deref() != Some(prompt.as_str()) {
-                if let Err(reason) = crate::worker::boundary::check_task_prompt(ctx, &prompt) {
+                if let Err(reason) = crate::mind::boundary::check_task_prompt(ctx, &prompt) {
                     return Err(reject(format!("{id}: {reason}"), &current));
                 }
             }
@@ -1424,8 +1424,8 @@ pub fn parse_schedule(s: &str) -> Option<Schedule> {
 mod tests {
     use super::*;
 
-    fn ctx(role: &str, channel: Option<&str>) -> crate::worker::memory::RunContext {
-        crate::worker::memory::RunContext {
+    fn ctx(role: &str, channel: Option<&str>) -> crate::mind::memory::RunContext {
+        crate::mind::memory::RunContext {
             provider: "term".into(),
             channel_id: channel.map(String::from),
             surface_id: None,
@@ -1438,8 +1438,8 @@ mod tests {
             // A channel here means the run served a conversation; without
             // one this is an operator setting tasks from the CLI.
             exposure: match channel {
-                Some(_) => crate::worker::memory::Exposure::Conversation,
-                None => crate::worker::memory::Exposure::Clean,
+                Some(_) => crate::mind::memory::Exposure::Conversation,
+                None => crate::mind::memory::Exposure::Clean,
             },
         }
     }

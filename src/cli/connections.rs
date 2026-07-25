@@ -563,7 +563,7 @@ fn bind_channel(platform: &str, credential: &str, worker_flags: &[String]) -> Re
     let snippet = format!(
         "  [channels]\n  {platform} = \"{credential}\"\nthen restart the server (listeners connect at start)"
     );
-    let known = crate::worker::names();
+    let known = crate::mind::names();
     if known.is_empty() {
         println!(
             "no workers yet — after `roster worker add <name>`, bind it in the worker's spec:\n{snippet}"
@@ -1171,7 +1171,7 @@ fn resolve_edge_who(worker: Option<String>, org: bool) -> Result<String, BErr> {
             if w == "org" {
                 return Err("\"org\" is the fleet-wide edge — spell it --org".into());
             }
-            let known = crate::worker::names();
+            let known = crate::mind::names();
             if !known.contains(&w) {
                 return Err(format!("no such worker \"{w}\" (have: {})", known.join(", ")).into());
             }
@@ -1854,7 +1854,7 @@ fn references(name: &str) -> Vec<String> {
     if let Some(org) = read_toml(&crate::paths::org_file()) {
         scan_grants(&org, "org.toml", &mut out);
     }
-    for worker in crate::worker::names() {
+    for worker in crate::mind::names() {
         let spec = crate::paths::workers_dir()
             .join(&worker)
             .join("worker.toml");
@@ -1905,7 +1905,7 @@ fn slug(raw: &str) -> Option<String> {
 
 fn channel_binding_refs(name: &str) -> Vec<(String, String, PathBuf)> {
     let mut out = Vec::new();
-    for worker in crate::worker::names() {
+    for worker in crate::mind::names() {
         let spec = crate::paths::workers_dir()
             .join(&worker)
             .join("worker.toml");

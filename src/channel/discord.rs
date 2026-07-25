@@ -868,7 +868,7 @@ async fn handle_message(
         format!(" [reply via discord_send to channel id {surface_id}]")
     };
     let text = format!("{content}{hint}{routing}");
-    let context = crate::worker::memory::RunContext {
+    let context = crate::mind::memory::RunContext {
         provider: "discord".into(),
         channel_id: Some(channel_id.to_string()),
         surface_id: Some(surface_id.to_string()),
@@ -879,7 +879,7 @@ async fn handle_message(
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
         // a live Discord turn: conversation content is present.
-        exposure: crate::worker::memory::Exposure::Conversation,
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     eprintln!("discord: {author} ({role}) in {channel_id} → session");
     route_to_session(
@@ -929,7 +929,7 @@ async fn route_to_session(
     surface_id: &str,
     author_label: String,
     text: String,
-    context: crate::worker::memory::RunContext,
+    context: crate::mind::memory::RunContext,
     history: Vec<Value>,
     token: &str,
 ) {
@@ -977,7 +977,7 @@ async fn route_to_session(
         let failed = crate::run::boxed::run_session(
             &w,
             &run_id,
-            crate::worker::context::RunSurface::DiscordSession,
+            crate::mind::context::RunSurface::DiscordSession,
             start_context,
             rx,
             SESSION_IDLE_SECS,
@@ -1253,7 +1253,7 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         .as_str()
         .or_else(|| d["user"]["id"].as_str())
         .unwrap_or("");
-    let memory_context = crate::worker::memory::RunContext {
+    let memory_context = crate::mind::memory::RunContext {
         provider: "discord".into(),
         channel_id: Some(crate::channel::links::logical_of(channel_id)).filter(|s| !s.is_empty()),
         surface_id: Some(channel_id.to_string()).filter(|s| !s.is_empty()),
@@ -1264,7 +1264,7 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         is_dm: d["guild_id"].as_str().is_none(),
         inbound: false,
         // a Discord message relayed into a task: conversation content is present.
-        exposure: crate::worker::memory::Exposure::Conversation,
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     let mut args = std::collections::HashMap::new();
     if let Some(opts) = data["options"][0]["options"].as_array() {

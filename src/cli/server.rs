@@ -114,8 +114,8 @@ pub async fn run(cap: usize, once: bool, no_listen: bool, addr: Option<&str>) ->
                     continue;
                 };
                 for w in &c.workers {
-                    let keep = crate::worker::storage::load(w).store.snapshots;
-                    match crate::worker::store::snapshot(w, None, keep) {
+                    let keep = crate::mind::storage::load(w).store.snapshots;
+                    match crate::mind::store::snapshot(w, None, keep) {
                         Ok(Some(o)) => {
                             eprintln!("store sweep {w}: snapshot ({} changes)", o.changes)
                         }

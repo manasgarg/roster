@@ -95,14 +95,9 @@ room's memory lives, and the briefing tells the worker what else belongs
 here: material about this room and its people, rather than its working
 files.
 
-These ride the same snapshot rotation as the store (a reserved
-`.channel-stores/` subtree in each snapshot), and restore can pick either
-side:
-
-```bash
-roster channel restore term-manas                 # the working store
-roster channel restore term-manas --channel manas # the conversation's space
-```
+These ride the same snapshot rotation as the store, in a reserved
+`.channel-stores/` subtree of each snapshot, so one restore covers both
+sides.
 
 ## Other granted directories
 

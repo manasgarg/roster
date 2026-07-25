@@ -9,7 +9,7 @@
 //! Known limit, stated honestly: paraphrase passes the scan — the hard
 //! guarantee is the read-only mount; the scan polices the choke point.
 
-use crate::worker::memory::RunContext;
+use crate::mind::memory::RunContext;
 use serde_json::Value;
 use std::collections::BTreeSet;
 

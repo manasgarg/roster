@@ -5,7 +5,7 @@ use crate::util::BErr;
 use crate::work::tms;
 
 pub fn add(worker: &str, ceiling: f64, proactive: bool, prompt: String) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
+    crate::mind::require_worker(worker)?;
     if prompt.trim().is_empty() {
         return Err("task add needs a prompt".into());
     }
@@ -132,7 +132,7 @@ pub fn show(id: &str) -> Result<(), BErr> {
 
     // The full timeline from this task's run — the worker's own journal.
     if let Some(run) = &t.run_id {
-        let events = crate::worker::journal::for_run(&t.subject(), run);
+        let events = crate::mind::journal::for_run(&t.subject(), run);
         if !events.is_empty() {
             println!(
                 "\njournal (run {run}, {} event{}):",
@@ -157,7 +157,7 @@ pub fn show(id: &str) -> Result<(), BErr> {
 pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     // A typo'd name must not read as "no tasks".
     if let Some(w) = worker {
-        crate::worker::require_worker(w)?;
+        crate::mind::require_worker(w)?;
     }
     let scoped = |w: &str| worker.map(|name| name == w).unwrap_or(true);
     let mut tasks = tms::list_all();

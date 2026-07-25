@@ -1,5 +1,8 @@
-//! What a worker is and knows: trusted context compilation, scoped interaction
-//! memory, Git-backed world knowledge, the journal, and knowledge policy.
+//! What a channel is and knows. A channel is a mind
+//! (docs/plans/one-identity-one-room.md): trusted context compilation, its
+//! memory of the people in the room, Git-backed world knowledge, its journal,
+//! and the policy over them. The identity it speaks with is the
+//! deployment's, one file for every room.
 
 pub mod boundary;
 pub mod context;

@@ -177,8 +177,8 @@ that never woke it in `mention` mode. The block rides the turn input, never
 the system prompt, so the prompt-cache prefix stays stable; the full record
 is always mounted read-only at `$HOME/channel` for deeper reading.
 
-`roster worker chat <channel>` gives you the same warm session on your
-terminal, one message per turn (idle default 20s).
+`roster talk <channel>` puts you in that same warm session from your own
+terminal — the room is the mind, so there is no session without one.
 
 ## Replies, purposes, and identity
 
@@ -221,8 +221,10 @@ roster channel unlink 1451951375079
 Linking is the operator's act, from the authenticated CLI — it merges
 **conversation, never authority**. From then on the members are one
 channel: histories interleave (by the platform's own send times) into one
-record, purpose and trust designations are shared, and the conversation's
-store is one space. A message arriving on any member surface joins
+record, purpose and trust designations are shared, and the stores fold
+together — a joining surface's own accumulated work moves into the channel's
+store rather than being stranded where no run mounts it. A mind with two
+stores is not one mind. A message arriving on any member surface joins
 the same conversation, and the reply goes to whichever surface the person
 spoke from this time — each turn names its reply surface, so the worker
 experiences one thread and just addresses each answer as directed.
@@ -289,11 +291,14 @@ stricter, never looser.
 roster channel rm ops
 ```
 
-Drops the channel's settings entry (trust and mode revert to the
-defaults: untrusted, mode=all) and archives its record — history, meta,
-cursors — and its stores into the data trash
-(`data/trash/channel-<id>-<stamp>/`); restore by moving the directories
-back, delete for good by removing the trash entry. A linked id is
-refused — unlink the surfaces first. Deleting is a local act: if a
-listener still shares the conversation, the channel reappears with
-default settings on its next message.
+Ends the channel: drops its registry entry and its settings (trust and mode
+revert to the defaults: untrusted, mode=all), and archives its record —
+history, meta, cursors — and its stores into the data trash
+(`data/trash/channel-<id>-<stamp>/`). Restore by moving the directories back;
+delete for good by removing the trash entry.
+
+Removal is refused while the room is mid-flight — live tasks or gates
+awaiting approval would come back to a partition that no longer exists — and
+a shared conversation is refused too: unlink its surfaces first. Deleting is
+a local act: if a listener still shares the conversation, the channel
+reappears with default settings on its next message.

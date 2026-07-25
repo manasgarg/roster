@@ -12,9 +12,9 @@ pub mod trust;
 use crate::action::gate::Gate;
 use crate::action::trust::TrustRule;
 use crate::gateway::proxy::Body;
+use crate::mind::journal;
 use crate::paths;
 use crate::util::now_rfc3339;
-use crate::worker::journal;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Response, StatusCode};
@@ -553,7 +553,7 @@ fn exec_knowledge_push(worker: &str, run_id: &str, payload: &Value) -> Result<Va
         .and_then(Value::as_str)
         .ok_or("repo_push needs \"head\" (the commit sha to land)")?;
     let confirmed = payload.get("confirm_bulk_delete").and_then(Value::as_str) == Some("yes");
-    let outcome = crate::worker::knowledge::push(worker, run_id, connection, head, confirmed)?;
+    let outcome = crate::mind::knowledge::push(worker, run_id, connection, head, confirmed)?;
     Ok(json!({
         "landed": outcome.commit,
         "files": outcome.files,
@@ -574,7 +574,7 @@ fn exec_skills_push(worker: &str, run_id: &str, payload: &Value) -> Result<Value
         .get("head")
         .and_then(Value::as_str)
         .ok_or("skill_push needs \"head\" (the commit sha to land)")?;
-    let outcome = crate::worker::skills::push(worker, run_id, head)?;
+    let outcome = crate::mind::skills::push(worker, run_id, head)?;
     Ok(json!({
         "landed": outcome.commit,
         "files": outcome.files,
@@ -607,8 +607,8 @@ fn exec_file_task(worker: &str, payload: &Value, run_id: &str) -> Result<Value, 
         .unwrap_or(30.0)
         .clamp(1.0, 240.0);
 
-    let context = crate::worker::memory::load_run_context(run_id);
-    if let Err(reason) = crate::worker::boundary::check_task_prompt(&context, prompt) {
+    let context = crate::mind::memory::load_run_context(run_id);
+    if let Err(reason) = crate::mind::boundary::check_task_prompt(&context, prompt) {
         journal::append(
             worker,
             run_id,
@@ -810,7 +810,7 @@ fn exec_set_tasks(worker: &str, payload: &Value, run_id: &str) -> Result<Value, 
             .unwrap_or_else(|| json!([])),
     )
     .map_err(|e| format!("recurring: {e}"))?;
-    let context = crate::worker::memory::load_run_context(run_id);
+    let context = crate::mind::memory::load_run_context(run_id);
     let short = crate::paths::short_worker(worker);
     match crate::work::tms::set_tasks(short, base_version, tasks, recurring, &context) {
         Ok(p) => {

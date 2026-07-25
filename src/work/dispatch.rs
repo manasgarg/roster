@@ -103,7 +103,7 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                 idle = false;
                 in_flight.insert(task.id.clone());
                 let memory_context = task_memory_context(&task);
-                let _ = crate::worker::memory::save_run_context(&run_id, &memory_context);
+                let _ = crate::mind::memory::save_run_context(&run_id, &memory_context);
                 eprintln!(
                     "dispatch {} [{}] run {run_id} — {}",
                     task.id,
@@ -119,14 +119,14 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                         .provider
                         .clone()
                         .zip(task.tags.channel.clone())
-                        .map(|(provider, channel)| crate::worker::context::ReplyTo {
+                        .map(|(provider, channel)| crate::mind::context::ReplyTo {
                             provider,
                             channel,
                         })
                 } else {
                     None
                 };
-                let context_task = crate::worker::context::TaskInput {
+                let context_task = crate::mind::context::TaskInput {
                     task_id: Some(task.id.clone()),
                     origin: task.created_by.clone(),
                     text: task.prompt.clone(),
@@ -206,12 +206,12 @@ fn reclaim(
     }
 }
 
-fn task_memory_context(task: &tms::Task) -> crate::worker::memory::RunContext {
+fn task_memory_context(task: &tms::Task) -> crate::mind::memory::RunContext {
     let d = task
         .context
         .get("discord")
         .unwrap_or(&serde_json::Value::Null);
-    crate::worker::memory::RunContext {
+    crate::mind::memory::RunContext {
         provider: if d.is_null() {
             String::new()
         } else {
@@ -249,8 +249,8 @@ fn task_memory_context(task: &tms::Task) -> crate::worker::memory::RunContext {
         // carries routing tags for a room while holding none of its content,
         // and that is exactly the shape that stays clean-room eligible.
         exposure: match d.is_null() && task.context.get("inbound").is_none() {
-            true => crate::worker::memory::Exposure::Clean,
-            false => crate::worker::memory::Exposure::Conversation,
+            true => crate::mind::memory::Exposure::Clean,
+            false => crate::mind::memory::Exposure::Conversation,
         },
     }
 }

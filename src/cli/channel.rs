@@ -185,7 +185,7 @@ pub fn show(channel_id: &str) -> Result<(), BErr> {
     // spent, and where its knowledge lives.
     if configured {
         println!();
-        crate::cli::worker::show(channel_id, false)?;
+        crate::cli::mind::show(channel_id, false)?;
     }
     Ok(())
 }
@@ -262,7 +262,7 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
 
     let record = paths::channel_dir(channel_id);
     let configured = discord::channel_settings_all().contains_key(channel_id);
-    let store_owners: Vec<String> = crate::worker::names()
+    let store_owners: Vec<String> = crate::mind::names()
         .into_iter()
         .filter(|w| paths::worker_channel_store_dir(w, channel_id).is_dir())
         .collect();

@@ -2,9 +2,9 @@
 //! and content here; this module reads scoped sources, renders deterministic
 //! prompts, and durably records the exact bytes before delivery to pi.
 
+use crate::mind::memory::RunContext;
 use crate::paths;
 use crate::util::now_rfc3339;
-use crate::worker::memory::RunContext;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -448,11 +448,11 @@ fn memory_block(request: &ContextRequest) -> Option<CompiledBlock> {
     if !terminal_is_present(request) {
         return None;
     }
-    let policy = crate::worker::memory::load_policy(&request.worker);
+    let policy = crate::mind::memory::load_policy(&request.worker);
     if !policy.enabled || policy.recall_max_notes == 0 || policy.recall_char_budget == 0 {
         return None;
     }
-    let notes = crate::worker::memory::recall_notes(&request.worker, &request.run_context);
+    let notes = crate::mind::memory::recall_notes(&request.worker, &request.run_context);
     if notes.is_empty() {
         return None;
     }
@@ -608,7 +608,7 @@ fn build_briefing(request: &ContextRequest, max_chars: usize) -> Option<Compiled
     }));
     // Knowledge a previous run left unlanded, parked on a quarantine ref —
     // recoverable from origin (git fetch origin <ref>) until it expires.
-    for (connection, name, age_days) in crate::worker::knowledge::parked_runs(&request.worker) {
+    for (connection, name, age_days) in crate::mind::knowledge::parked_runs(&request.worker) {
         items.push(BriefingItem {
             kind: "parked-knowledge".into(),
             id: format!("{connection}: {name}"),

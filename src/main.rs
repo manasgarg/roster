@@ -12,12 +12,12 @@ mod cli;
 mod config;
 mod credential;
 mod gateway;
+mod mind;
 mod paths;
 mod run;
 mod statefile;
 mod util;
 mod work;
-mod worker;
 
 use clap::{Parser, Subcommand};
 
@@ -785,13 +785,13 @@ async fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::err
             prompt,
         }) => run::boxed::run_once(&channel_id, ceiling, prompt.join(" ")).await,
         Some(ChannelCmd::Task { cmd }) => run_task_cmd(cmd),
-        Some(ChannelCmd::Actions { channel_id, json }) => cli::worker::trust(&channel_id, json),
+        Some(ChannelCmd::Actions { channel_id, json }) => cli::mind::trust(&channel_id, json),
         Some(ChannelCmd::Knowledge { channel_id }) => cli::knowledge::run(&channel_id),
         Some(ChannelCmd::Restore {
             channel_id,
             from,
             list,
-        }) => cli::worker::restore(&channel_id, from.as_deref(), None, list),
+        }) => cli::mind::restore(&channel_id, from.as_deref(), None, list),
         Some(ChannelCmd::Rm { channel_id, yes }) => cli::channel::rm(&channel_id, yes),
     }
 }

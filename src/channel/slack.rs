@@ -490,7 +490,7 @@ async fn handle_message(
     } else {
         format!(" [reply via slack_send to channel id {surface_id}, in mrkdwn]")
     };
-    let context = crate::worker::memory::RunContext {
+    let context = crate::mind::memory::RunContext {
         provider: "slack".into(),
         channel_id: Some(channel_id.to_string()),
         surface_id: Some(surface_id.to_string()),
@@ -502,7 +502,7 @@ async fn handle_message(
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
         // a live Slack turn: conversation content is present.
-        exposure: crate::worker::memory::Exposure::Conversation,
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     eprintln!("slack: {user_id} ({role}) in {channel_id} → session");
     route_to_session(
@@ -575,7 +575,7 @@ async fn route_to_session(
     surface_id: &str,
     author_label: String,
     text: String,
-    context: crate::worker::memory::RunContext,
+    context: crate::mind::memory::RunContext,
     history: Vec<Value>,
     bot_token: &str,
 ) {
@@ -619,7 +619,7 @@ async fn route_to_session(
         let failed = crate::run::boxed::run_session(
             &w,
             &run_id,
-            crate::worker::context::RunSurface::SlackSession,
+            crate::mind::context::RunSurface::SlackSession,
             start_context,
             rx,
             SESSION_IDLE_SECS,

@@ -8,7 +8,7 @@ use crate::util::BErr;
 use crate::work::tms;
 
 pub fn run(worker: &str, from: Option<&str>, message: String) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
+    crate::mind::require_worker(worker)?;
     let from = from.unwrap_or("an inbound channel");
     if message.trim().is_empty() {
         return Err("relay needs a message".into());

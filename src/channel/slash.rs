@@ -5,7 +5,7 @@
 //! mirrors the grammar table below.
 
 use super::discord::{purpose_path, set_channel_mode, set_channel_trust};
-use crate::worker::memory::RunContext;
+use crate::mind::memory::RunContext;
 use std::collections::HashMap;
 
 pub struct SlashCall {

@@ -132,7 +132,7 @@ src/
   action/      envelopes, gates, trust, executors, SMTP
   work/        the task management system (TMS) and dispatch loop
   run/         box provisioning, warm sessions, run records
-  worker/      identity, context compiler, memory, exposure, knowledge, skills
+  mind/        identity, context compiler, memory, exposure, knowledge, skills
   channel/     Discord, Slack, listener supervision, relay, slugs, links
   cli/         every subcommand
 box/

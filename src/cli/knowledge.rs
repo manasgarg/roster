@@ -10,10 +10,10 @@ use crate::util::BErr;
 /// cost with no isolation value. Asking where it lives is the act that
 /// decides this room wants one.
 pub fn run(worker: &str) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
-    let path = crate::worker::knowledge::repo_path(worker)?;
+    crate::mind::require_worker(worker)?;
+    let path = crate::mind::knowledge::repo_path(worker)?;
     if !path.is_dir() {
-        crate::worker::knowledge::initialize(worker)?;
+        crate::mind::knowledge::initialize(worker)?;
         eprintln!("initialized a knowledge repo for {worker}");
     }
     println!("{}", path.display());

@@ -25,14 +25,13 @@ $XDG_DATA_HOME/roster/         ~/.local/share/roster — durable; THE BACKUP SET
     messages.jsonl  files/      the conversation record and its attachments
     purpose.md  meta.json       standing role; platform/server/name
     store/                      the durable rw dir every run of this channel
-                                mounts at $HOME/store
+                                mounts at $HOME/store; the room's memory/
+                                lives inside it
     store-snapshots/            rotating rsync snapshots of store/ (bad-run
                                 recovery, NOT disk-loss protection — that stays
                                 the operator's backup of data/)
-    channel-stores/<id>/        the conversation's own rw space, mounted at
-                                $HOME/channel/store; its memory/ lives here
     tasks/  journal/  gates/{pending,resolved}/
-    knowledge/repo.git  skills/
+    knowledge/repo.git  skills/repo.git
   channel-index/                links.json, settings.json — the registries that
                                 are genuinely global, kept out of channels/ so
                                 that directory is exactly the channel set
@@ -42,11 +41,12 @@ $XDG_DATA_HOME/roster/         ~/.local/share/roster — durable; THE BACKUP SET
 
 $XDG_STATE_HOME/roster/        ~/.local/state/roster — reconstructible/prunable
   runs/<slug>/<run-id>/         home/ (the run's $HOME: workspace, session
-                                transcript), repos/ (gated-repo clones), self/
-                                (composed read view), run-context.json (the
-                                declared exposure), context traces — a run
-                                mounts its own channel's history ro at
-                                self/runs, and no other channel's
+                                transcript), repos/ and skills/ (the run's own
+                                clones), self/ and channel/ (composed read
+                                views), run-context.json (the declared
+                                exposure), context traces — a run mounts its
+                                own channel's run history ro at self/runs,
+                                and no other channel's
   identity/                     single-use per-run box tokens
   locks/                        listener locks and per-channel partition locks
   outbox/                       offline email sink (ROSTER_EMAIL_SINK testing)

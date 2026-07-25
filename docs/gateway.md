@@ -31,8 +31,9 @@ proposals travel (see [actions-and-trust.md](actions-and-trust.md)).
 
 ## Rules
 
-Grants live in `org.toml` (shared) and `workers/<name>/worker.toml` (one worker),
-as an ordered list. Evaluation is **first match wins; no match is a deny.**
+Grants live in `org.toml` — the deployment's policy — and in the optional
+narrowing spec a channel keeps at `channels/<slug>/channel.toml`, as an
+ordered list. Evaluation is **first match wins; no match is a deny.**
 
 ```toml
 [[grant]]
@@ -71,8 +72,12 @@ Three verdicts:
   hatch for cert-pinning clients, decided at CONNECT time. A tunneled host
   is judged on host and port only — grant it knowingly.
 
-Rules written in a worker's own file apply only to that worker; org rules apply
-to everyone. (The loader tags scopes automatically — you never write them.)
+The compiled order is connection rules, then the channel's, then the
+deployment's, so a rule in a channel's spec is reached first — which is why a
+channel may only write `verdict = "deny"` there. Opening a route is
+`org.toml`'s job, and its rules apply in every channel
+([configuration.md](configuration.md) has the whole narrowing contract). The
+loader tags scopes automatically — you never write them.
 
 ### MCP, governed at tool granularity
 
@@ -127,13 +132,15 @@ ever breaks, `roster connection add <provider>` re-authenticates.
 
 The trusted runner mints a random single-use token per run, registers it
 host-side as `{subject, run_id}`, and hands it to the box as its proxy
-credential. The gateway resolves token → subject (`org/<worker>`) on every
-request. A box holds only its own token, so attribution is un-spoofable; a
-connection with no token (host-side tooling) is attributed to `org`.
+credential. The gateway resolves token → subject (`org/<slug>`, the channel
+the run serves) on every request. A box holds only its own token, so
+attribution is un-spoofable; a connection with no token (host-side tooling)
+is attributed to `org`.
 
 Subjects are paths, and scopes match by ancestry: a rule or budget at `org`
-governs every worker; one at `org/dobby` governs only dobby. Spend rolls up the
-same way — a call by dobby debits dobby's counters *and* the org's.
+governs every channel; one at `org/ops` governs only `#ops`. Spend rolls up
+the same way — a call from the ops room debits ops's counters *and* the
+deployment's.
 
 ## Budgets
 
@@ -159,7 +166,10 @@ max      = 20.0
   your `vars`: a match predicate picks calls, and each spend expression maps
   them to amounts.
 - **Limits** cap a currency's draw over a `minute`/`hour`/`day`/`month`
-  window, at org scope or per-worker (`[[budget.limit]]` in a worker.toml).
+  window, at org scope or per channel (`[[budget.limit]]` in that channel's
+  `channel.toml`). Currencies, vars and meters are deployment-level; a
+  channel writes limits only, and since every applicable limit binds, one can
+  only tighten what org set.
 
 Enforcement happens per allowed request, before forwarding: compute spend,
 check every applicable scope's limit, refuse with 402 if any is exhausted,
@@ -169,7 +179,7 @@ in-memory counters rebuild from it on restart — rebooting the daemon never
 resets a budget.
 
 Two enforcement layers work together (see [work.md](work.md)): the
-**soft stop** at dispatch skips *proactive* tasks for an over-budget worker
+**soft stop** at dispatch skips *proactive* tasks in an over-budget channel
 (your work always runs), and the **hard stop** here at the gateway refuses
 governed calls mid-run — including the model call, since serving the model
 credential is itself a governed, metered request.

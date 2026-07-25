@@ -178,7 +178,7 @@ pub fn show(channel_id: &str) -> Result<(), BErr> {
         if s.trusted { "trusted" } else { "untrusted" }
     );
     println!(
-        "mode      {:<10} (all = every message wakes the worker; mention = @mention/DM only)",
+        "mode      {:<10} (all = every message wakes a run; mention = @mention/DM only)",
         s.mode
     );
     // A channel is a mind, so "show" owes the whole picture: its spec and

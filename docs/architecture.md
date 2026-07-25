@@ -105,16 +105,18 @@ deployment under its own `ROSTER_ROOT` — not a partition within this one.
 4. **A box is provisioned.** A fresh container on the no-route network, with
    a single-use identity token, sentinel credentials, its channel's store,
    a knowledge checkout mounted read-write or read-only depending on the
-   exposure the host declared for the run, and a hard wall-clock ceiling.
+   exposure the host declared for the run — the same declaration that decides
+   whether the room's record and memory mount at all — and a hard wall-clock
+   ceiling.
 5. **The worker works.** Every network request exits through the gateway and is
    judged, metered, and logged. Consequential actions are proposed as
    envelopes: some auto-execute under earned trust, the rest become durable
    gates for a human. See [actions-and-trust.md](actions-and-trust.md).
 6. **The run ends.** Knowledge changes are validated and integrated as a git
-   commit (or quarantined if the run died); the task moves to `done` or
-   `needs-review`; the run record, journal, context traces, and audit lines
-   remain — permanently answerable: what ran, what it saw, what it asked
-   for, who approved what, and what it cost.
+   commit (or quarantined if the run died); the task moves to `completed`,
+   `failed`, or `needs-review`; the run record, journal, context traces, and
+   audit lines remain — permanently answerable: what ran, what it saw, what
+   it asked for, who approved what, and what it cost.
 
 Chat works the same way, with one shortcut: a burst of messages in a channel
 reuses one **warm session** — a live box fed turn by turn — instead of a

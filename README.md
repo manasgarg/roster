@@ -8,21 +8,25 @@
 [![rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org)
 [![status](https://img.shields.io/badge/status-alpha-yellow.svg)](#status)
 
-Roster runs **workers**: AI colleagues that keep working when you're not
-watching — researching, tracking topics, drafting messages, doing code tasks.
-You talk to them in your terminal, Discord, or Slack.
+Roster runs an **AI colleague** that keeps working when you're not watching —
+researching, tracking topics, drafting messages, doing code tasks. You talk to
+it in your terminal, Discord, or Slack.
 
-Each worker runs in a container with no credentials and no route to the
+One deployment is one identity, speaking with the same voice everywhere. Each
+room it works in is a **channel**: its own history, memory, tasks, and
+knowledge, kept apart from every other room.
+
+Every session runs in a container with no credentials and no route to the
 internet, except through one gateway you control. Nothing is allowed by
 default, every decision is logged, and anything with real consequences — an
-email, a chat post, a pull request — waits for your approval until the worker
-has earned trust for that kind of action.
+email, a chat post, a pull request — waits for your approval until that kind
+of action has earned trust.
 
 ## What you need
 
 - **Rust** and **Docker**
-- An **Anthropic or OpenAI account** — the worker rents the model; you log in
-  on first start
+- An **Anthropic or OpenAI account** — the deployment rents the model; you log
+  in on first start
 
 ## Run it in the terminal
 
@@ -31,7 +35,7 @@ cargo install digital-roster
 roster server start
 ```
 
-The first start creates the config folders, pulls the container image workers
+The first start creates the config folders, pulls the container image sessions
 run in, and walks you through the model login. Leave it running — this is the
 daemon.
 
@@ -41,12 +45,15 @@ In a second terminal:
 roster talk
 ```
 
-That opens a chat with a worker (a fresh install creates one called `elf`).
-Type `/help` inside the chat for admin commands. A few useful ones from the
-shell:
+Your shell is a room of its own, and that opens it — trusted like a DM, with
+its own history and memory. Type `/help` inside the chat for admin commands.
+A fresh install writes its identity to `~/.config/roster/identity.md`, where
+it introduces itself as `elf`; edit that file to say who it actually is.
+
+A few useful commands from the shell:
 
 ```bash
-roster worker task add elf "find three recent papers on X and summarize them"
+roster channel ls              # every room it keeps a mind for
 roster server approvals ls     # actions waiting for your approval
 roster server runs ls          # every session that has run
 ```
@@ -57,21 +64,29 @@ Create a bot in the Discord developer portal, invite it to your server, and
 copy its bot token. Then:
 
 ```bash
-roster connection add discord --worker elf
+roster connection add discord
 ```
 
 The wizard takes the token, stores it in the vault (it never enters the
-worker's container), and binds the worker to the bot. Restart
-`roster server start` and the worker connects, listens, and answers.
+container), and declares the listener on the bot's own connection file.
+Restart `roster server start` and it connects and listens.
 
-Channels start untrusted — the worker's replies wait at the approval desk
-until you promote a channel:
+The bot sees every room it was invited to, but only the rooms you name become
+channels — each one is a whole mind, with a store of its own:
 
 ```bash
-roster server channel trust <channel-id>
+roster channel add standup <channel-id>
 ```
 
-DMs are always trusted. Details in [docs/channels.md](docs/channels.md).
+Channels start untrusted — replies wait at the approval desk until you
+promote one:
+
+```bash
+roster channel trust standup
+```
+
+A DM is trusted the moment it's served. Details in
+[docs/channels.md](docs/channels.md).
 
 ## Status
 
@@ -81,7 +96,7 @@ still move.
 ## Docs
 
 Everything else lives in [docs/](docs/README.md): the architecture and
-security model, connecting workers to services like GitHub, budgets, work and
+security model, connecting channels to services like GitHub, budgets, work and
 scheduling, Slack, memory, and knowledge.
 
 ## Development

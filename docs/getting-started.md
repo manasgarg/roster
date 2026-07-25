@@ -1,13 +1,13 @@
 # Getting started
 
-This walks a fresh machine to a working worker: the daemon running, one worker
-scaffolded, a task executed through the gateway, and a service connected.
-The short version lives in the top-level README; this is the same path with
-the reasoning attached.
+This walks a fresh machine to a working deployment: the daemon running, an
+identity written, a first conversation in your terminal, a task executed
+through the gateway, and a service connected. The short version lives in the
+top-level README; this is the same path with the reasoning attached.
 
 ## Prerequisites
 
-- **Rust** (to install the binary) and **Docker** (workers run in containers).
+- **Rust** (to install the binary) and **Docker** (sessions run in containers).
 - A model account: Roster drives pi, whose providers are OpenAI
   (openai-codex) or Anthropic.
 
@@ -17,7 +17,7 @@ the reasoning attached.
 cargo install digital-roster         # installs the `roster` binary
 ```
 
-That's the whole install. The container image workers run in
+That's the whole install. The container image sessions run in
 (`ghcr.io/manasgarg/roster-box`) bakes in the agent engine and the
 toolbelt; `roster server start` pulls it automatically and re-pulls on
 every restart, so it stays current on its own. (To iterate on the image
@@ -31,10 +31,11 @@ roster init
 ```
 
 Creates the three roots — config (`~/.config/roster`), data
-(`~/.local/share/roster`), state (`~/.local/state/roster`) — and a
-starter `org.toml`. Idempotent; it never overwrites anything. See
-[layout.md](layout.md) for what lives where, and consider
-`git init ~/.config/roster` — your governance config deserves a history.
+(`~/.local/share/roster`), state (`~/.local/state/roster`) — a starter
+`org.toml`, and the deployment's `identity.md`. Idempotent; it never
+overwrites anything. See [layout.md](layout.md) for what lives where, and
+consider `git init ~/.config/roster` — your governance config deserves a
+history.
 
 ## Give the gateway a model credential
 
@@ -46,7 +47,7 @@ roster connection add openai-codex     # or: anthropic
 ```
 
 runs the provider's login flow, stores the credential in the vault, and
-scaffolds the model grant — a two-line connection file
+scaffolds the model grant — a short connection file
 (`connections/openai-codex.toml`) that compiles into an allow-and-inject
 rule for the provider's model hosts, org-wide. Edit or delete that file to
 change access; a hand-written `[[grant]]` in `org.toml` that injects the
@@ -56,30 +57,37 @@ login — always asking first, never silently — or run the login inline.
 Import-and-own: after an import, roster's gateway owns the token refresh,
 and pi simply re-logs-in the next time it needs to.)
 
-That model grant is the *only* egress your workers have so far — everything
+That model grant is the *only* egress the deployment has so far — everything
 else is still default-deny.
 
-## Scaffold a worker
+## Write the identity
 
 ```bash
-roster worker add dobby
+$EDITOR ~/.config/roster/identity.md
 ```
 
-Creates `workers/dobby/` in config (its spec and `identity.md`) and its
-knowledge repository in data. Edit `identity.md` — who this worker is, its
-job, its standing rules. Identity shapes behavior; it can never grant
-capability (that's what grants, actions, and trust are for).
+A deployment is exactly one identity, and `identity.md` is where it lives —
+who this is, its job, its standing rules. It answers with that voice
+wherever the deployment speaks: your terminal, Discord, Slack. Identity
+shapes behavior; it can never grant capability (that's what grants,
+actions, and trust are for). A second persona is a second deployment — its
+own `ROSTER_ROOT`, its own service, sharing nothing.
 
-## Validate, start, run
+## Validate, start, talk
 
 ```bash
 roster server validate    # parse + check all config, print every error
 roster server start &     # the one daemon: gateway + dispatch + listeners
 
-roster worker run dobby "find three recent papers on X and summarize them"
+roster talk               # your terminal is a room; this opens it
 roster server runs ls     # everything that has run
 roster server runs show <run>      # what it did, saw, proposed, cost
 ```
+
+`roster talk` takes no argument. There is one identity, so the only
+question is which room, and your shell is a room of its own — trusted like
+a DM, with its own history, purpose, store, and memory. Type `/help` inside
+the conversation for the admin commands.
 
 Config is read live — edit, `validate`, and the next read picks it up. Only
 a binary upgrade needs a restart.
@@ -109,22 +117,61 @@ loginctl enable-linger $USER      # keep it running when you log out
 journalctl --user -u roster-server -f
 ```
 
-## Connect a service
+## Put it in a chat
+
+Two steps: connect the bot, then name the rooms it serves.
 
 ```bash
-roster connection add github --worker dobby     # log in once; that's the setup
-# or any token-authenticated API:
-roster connection add acme --host api.acme.com --worker dobby
+roster connection add discord       # or: slack
 ```
 
-One command produces the whole chain: credential in the vault, egress grant
-with injection, sentinel env var in the box. Read-only by default; granting
-writes is a deliberate edit. See [connections.md](connections.md).
+The wizard takes the bot token, stores it in the vault (it never enters the
+container), and declares the listener on the bot's own connection file:
+
+```toml
+# connections/discord.toml
+provider = "discord"
+listen = true
+```
+
+One deployment is one bot per platform, so a second connection declaring
+the same platform is a config error. Restart `server start` to bring the
+listener up.
+
+A listener sees every room the bot was invited to, but seeing a room and
+serving it are separate questions — a channel is a whole mind, with its own
+store, memory, knowledge, and skills. Name the ones you want:
+
+```bash
+roster channel add standup 1234567890123456789
+roster channel ls
+```
+
+Rooms nobody named are ignored, with a log line naming the command that
+would serve them. To let any room the bot can see become a channel on its
+first message, set `[fleet] autoprovision = true` in `org.toml`.
+
+Channels start untrusted (replies gate); `roster channel trust <id>`
+promotes one, and a DM is trusted the moment it's served. See
+[channels.md](channels.md).
+
+## Give it work
+
+```bash
+roster channel run standup "find three recent papers on X and summarize them"
+roster channel task add standup "check the release notes and post a summary"
+roster channel task ls
+```
+
+`run` takes a governed session in that room right now, bypassing the queue.
+`task add` files durable work for the dispatcher to pick up — it survives
+restarts, and `roster channel task show <id>` follows it. See
+[work.md](work.md).
 
 ## Let it propose actions
 
 Actions with consequences (email, chat posts, pull requests) must be
-granted before a worker can even propose them:
+granted before a channel can even propose them:
 
 ```toml
 [[action]]
@@ -140,37 +187,41 @@ roster server approvals show g-8f3a     # the exact bytes that would go out
 roster server approvals approve g-8f3a
 ```
 
-As a worker builds a track record you can let routine things through
+As a channel builds a track record you can let routine things through
 automatically — see [actions-and-trust.md](actions-and-trust.md).
 
-## Put it in a chat
+## Connect a service
 
 ```bash
-roster connection add discord --worker dobby       # or: slack
+roster connection add github --worker standup   # log in once; that's the setup
+# or any token-authenticated API:
+roster connection add acme --host api.acme.com --worker standup
 ```
 
-The wizard writes the binding into `workers/dobby/worker.toml`:
-
-```toml
-[channels]
-discord = "discord"
-```
-
-Restart `server start` and the worker shows up, listens, and answers — every
-action still governed. Channels start untrusted (replies gate);
-`roster channel trust <id>` promotes one. See
-[channels.md](channels.md).
+One command produces the whole chain: credential in the vault, egress grant
+with injection, sentinel env var in the box. Only the channels you grant it
+to can reach it — `roster connection grant` and `revoke` change that later.
+Every method is allowed by default; `--method GET`, or editing `methods` in
+the connection file, narrows it. See [connections.md](connections.md).
 
 ## Give it standing work
 
-Write the standing purpose into the worker's identity ("sweep the feeds;
-keep the digest current") and let the machinery carry it: every worker has
-a **heartbeat** (default every 30m, tuned per worker with
-`heartbeat = "1h"` in its spec) that wakes it to curate its own task list —
-where it schedules one-shot tasks and cron recurring templates for itself
-(see [work.md](work.md)). Its self-initiated work is proactive and
-budget-gated; work you file always runs. Add budgets in `org.toml` before
-the fleet grows — [gateway.md](gateway.md) has the model.
+Tell the room what you want kept up ("sweep the feeds; keep the digest
+current") — in the conversation, or as its purpose with `/purpose set` —
+and it schedules the work itself. Each channel owns a plan of pending tasks
+and recurring templates; it reshapes that plan through its own tools, and
+a recurring template's `schedule` is 5-field cron in the host's local time
+(`0 9 * * 1-5`) or an interval (`every 30m`):
+
+```bash
+roster channel task ls    # queued tasks, recurring templates, recent outcomes
+```
+
+Nothing wakes a room on its own — it runs when someone speaks to it, or
+when something in its own plan comes due. Its self-initiated work is
+proactive and budget-gated; work you file always runs. Add budgets in
+`org.toml` before you add many rooms — [gateway.md](gateway.md) has the
+model.
 
 ## Where to go next
 

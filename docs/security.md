@@ -117,12 +117,15 @@ deployment *is* (its identity file) always requires a human, with no
 promotion path.
 
 **Provenance guards the stores.** What the worker learns about the world lives
-in a git repository the box never sees — runs get a plain checkout, and the
-trusted side validates and commits. Runs that carried conversation content —
+in a git repository no box can write: a run gets a clone on its own branch and
+the canonical repo read-only as `origin`, and the trusted side validates every
+push and advances the shared branch. Runs that carried conversation content —
 declared on the trusted side when the run is born, never inferred inside the
-box — get that checkout read-only: person-data cannot be laundered into the
+box — get that clone read-only: person-data cannot be laundered into the
 hard-to-erase world store, because the mount, not a text filter, enforces the
-boundary. See [repos.md](repos.md).
+boundary. The same declaration decides the other direction, so a run holding a
+writable clone gets no room record and an empty memory directory. See
+[repos.md](repos.md).
 
 **Everything on the record.** Every gateway decision, action disposition,
 credential refresh, and spend line appends to audit logs that nothing
@@ -173,8 +176,8 @@ Security claims are worth exactly what their caveats admit:
   paraphrase gets past it. The hard guarantee is the read-only mount on runs
   that carried interaction content ([repos.md](repos.md)'s clean-room rule),
   not the scan.
-- **Cross-room continuity is gone, and that is the trade P1 makes.** A person
-  known in one room is a stranger in the next: no memory, no history, no
+- **There is no cross-room continuity, and that is the trade P1 makes.** A
+  person known in one room is a stranger in the next: no memory, no history, no
   earned trust follows them, because the gate history the trust ladder counts
   is that channel's own. A room with twenty approved emails confers nothing
   on a new one. The single remedy is `roster channel link`, which merges

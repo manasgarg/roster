@@ -24,7 +24,7 @@ pub fn ls(json: bool) -> Result<(), BErr> {
         println!("nothing pending approval");
         return Ok(());
     }
-    println!("{:<12}  {:<10}  {:<16}  FILED", "GATE", "WORKER", "INTENT");
+    println!("{:<12}  {:<10}  {:<16}  FILED", "GATE", "CHANNEL", "INTENT");
     for g in pending {
         println!(
             "{:<12}  {:<10}  {:<16}  {}",

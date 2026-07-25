@@ -35,14 +35,14 @@ pub fn ls(worker: Option<&str>, limit: usize, json: bool) -> Result<(), BErr> {
     }
     if runs.is_empty() {
         println!(
-            "no runs yet — every session lands here once a worker runs \
+            "no runs yet — every session lands here once a room runs \
              (roster talk, roster channel run <channel> \"<prompt>\", or a dispatched task)"
         );
         return Ok(());
     }
     println!(
         "{:<29}  {:<10}  {:<9}  {:<10}  {:<17}  SCOPE/TASK",
-        "RUN", "WORKER", "KIND", "STATE", "STARTED (UTC)"
+        "RUN", "CHANNEL", "KIND", "STATE", "STARTED (UTC)"
     );
     for run in runs {
         let scope = run

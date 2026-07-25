@@ -1,7 +1,7 @@
 //! `roster connection …` — the one noun (docs/connections.md). A
 //! connection is roster's relationship with an external service: an identity
 //! (a secret in the vault) plus one or more uses — capability (a box acts on
-//! the service), channel (the worker speaks through it), model (grants inject
+//! the service), channel (the deployment speaks through it), model (grants inject
 //! it). Uses are derived from the binding surfaces, never stored.
 //!
 //! `add` runs the whole choreography for any provider: registry lookup (or
@@ -253,7 +253,7 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
     } else {
         for w in &workers {
             if !known.contains(w) {
-                return Err(format!("no such worker \"{w}\" (have: {})", known.join(", ")).into());
+                return Err(format!("no such channel \"{w}\" (have: {})", known.join(", ")).into());
             }
             edges.insert(w.clone(), EdgeScope::new());
         }
@@ -1139,7 +1139,7 @@ type EdgeScope = std::collections::BTreeMap<String, Vec<String>>;
 /// live worker list.
 fn resolve_edge_who(worker: Option<String>, org: bool) -> Result<String, BErr> {
     match (worker, org) {
-        (Some(_), true) => Err("name a worker OR pass --org, not both".into()),
+        (Some(_), true) => Err("name a channel OR pass --org, not both".into()),
         (None, true) => Ok("org".to_string()),
         (None, false) => Err("name a worker, or --org for the fleet-wide edge".into()),
         (Some(w), false) => {
@@ -1148,7 +1148,7 @@ fn resolve_edge_who(worker: Option<String>, org: bool) -> Result<String, BErr> {
             }
             let known = crate::mind::names();
             if !known.contains(&w) {
-                return Err(format!("no such worker \"{w}\" (have: {})", known.join(", ")).into());
+                return Err(format!("no such channel \"{w}\" (have: {})", known.join(", ")).into());
             }
             Ok(w)
         }

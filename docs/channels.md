@@ -1,6 +1,6 @@
 # Channels: Discord and Slack
 
-A channel is the org's conversational presence: the worker shows up in Discord
+A channel is the deployment's conversational presence: it shows up in Discord
 or Slack, listens, and answers — with every action it takes still passing
 through the same gate as everything else. The listener is host-side
 infrastructure; its bot credential lives in the vault and never enters a
@@ -108,8 +108,7 @@ plus your channel designations. From most to least:
   Administrator permission or guild owner; Slack: workspace admin/owner).
 - **Trusted participant** — anyone in a **DM** (DMs are always trusted), or
   a non-admin in a channel you've marked trusted.
-- **Untrusted participant** — everyone else. They can talk to the worker, and
-  nothing more.
+- **Untrusted participant** — everyone else. They can talk, and nothing more.
 
 | Operation | Admin | Trusted | Untrusted |
 |---|:--:|:--:|:--:|
@@ -126,8 +125,8 @@ roster channel trust ops
 ```
 
 Trust changes two things: participants may administer (approve gates, edit
-purpose), and the worker's replies send without gating. In an untrusted
-channel, every reply is held at the approval desk first.
+purpose), and replies send without gating. In an untrusted channel, every
+reply is held at the approval desk first.
 
 **Trust is earned per room.** The gate history the trust ladder counts
 belongs to the channel, so a room with twenty approved emails behind it
@@ -200,10 +199,13 @@ shapes who it is.
 The authenticated admin surface, delivered over the same outbound gateway
 connection and role-checked per command:
 
-- **Trusted+**: `/gates ls|approve|deny`, `/queue ls`, `/purpose show|set`
-- **Admin**: `/channel trust|untrust|mode`, `/identity show`
+- **Trusted+**: `/approvals ls|show|approve|deny` (also spelled `/gates`),
+  `/task ls|add|show|requeue` (also `/queue`), `/channel show`,
+  `/purpose show|set`
+- **Admin**: `/channel trust|untrust|mode`, `/runs ls|show`, `/identity show`
 
-Slack has no slash commands yet — administer via the CLI, or
+`/help` prints the grammar, and the same commands are typed the same way in
+`roster talk`. Slack has no slash commands yet — administer via the CLI, or
 conversationally in trusted channels.
 
 ## Linked channels: one conversation, several surfaces
@@ -258,10 +260,12 @@ and you enter *that* room instead, with its history, its store and its
 memory. You talk in a room, not to somebody: the identity is the same
 everywhere, so the room is what you choose.
 
-The one difference from a chat platform is delivery: there is no send tool —
-the worker's reply text prints directly in your terminal. And like every
-conversation, gated repos are read-only; durable repo work goes through
-`file_task`.
+The one difference from a chat platform is delivery: a live turn's reply text
+prints straight into your terminal instead of going out as a send action.
+Work that finishes while you're away is delivered with `term_send`, recorded
+on the channel, and shown the next time you open the room — behind a durable
+cursor, so nothing replays twice. And like every conversation, gated repos
+are read-only; durable repo work goes through `file_task`.
 
 ## History on disk
 
@@ -280,10 +284,11 @@ directory mounted read-only for anything older — and only *its* channel; no
 run can read another channel's history. A run carrying no conversation gets
 none of it: the room owns the task, but nobody was in the room.
 
-Per-channel memory behavior (whether the worker remembers, which kinds, how
-much it recalls here) is tuned with the `channel set memory-*` keys —
-see [memory.md](memory.md). Channel settings can only make org policy
-stricter, never looser.
+What the room remembers lives in that same subtree, inside its store at
+`store/memory/memory.jsonl` — written by the mind itself in conversation,
+never by a host command ([memory.md](memory.md)). How much of it is recalled
+into a run is `[memory]` in org.toml, which a channel's own spec may overlay
+for itself ([configuration.md](configuration.md)).
 
 ## Deleting a channel
 
@@ -292,10 +297,12 @@ roster channel rm ops
 ```
 
 Ends the channel: drops its registry entry and its settings (trust and mode
-revert to the defaults: untrusted, mode=all), and archives its record —
-history, meta, cursors — and its stores into the data trash
-(`data/trash/channel-<id>-<stamp>/`). Restore by moving the directories back;
-delete for good by removing the trash entry.
+revert to the defaults: untrusted, mode=all), and archives the room's whole
+record — history, files, purpose, store and snapshots, tasks, journal, gates
+and knowledge — into the data trash (`data/trash/channel-<id>-<stamp>/`).
+One rename takes the mind entire, because the room and the mind are one
+directory. Restore by moving it back; delete for good by removing the trash
+entry.
 
 Removal is refused while the room is mid-flight — live tasks or gates
 awaiting approval would come back to a partition that no longer exists — and

@@ -288,10 +288,10 @@ enum ConnectionCmd {
         /// Service from the connection catalog (omit for the guided session)
         #[arg(value_name = "SERVICE")]
         service: Option<String>,
-        /// Also grant to this worker (repeatable); omit to connect without granting
-        #[arg(long)]
+        /// Also grant to this channel (repeatable); omit to connect without granting
+        #[arg(long = "channel", alias = "worker")]
         worker: Vec<String>,
-        /// Org-wide: every current and future worker (the explicit escalation)
+        /// Org-wide: every current and future channel (the explicit escalation)
         #[arg(long)]
         org: bool,
         /// Connection and secret name when it differs from the service
@@ -303,7 +303,7 @@ enum ConnectionCmd {
         /// Header template, for example: "Authorization: Bearer {token}"
         #[arg(long)]
         header: Option<String>,
-        /// Environment variable exposed to the worker (default: <NAME>_TOKEN)
+        /// Environment variable exposed inside the box (default: <NAME>_TOKEN)
         #[arg(long)]
         env: Option<String>,
         /// Allowed HTTP method (repeatable; default: every method)
@@ -322,14 +322,14 @@ enum ConnectionCmd {
         #[arg(long)]
         verify: bool,
     },
-    /// Make a connection available to a worker (the restriction rides on the edge)
+    /// Make a connection available to a channel (the restriction rides on the edge)
     Grant {
         /// Connection name (see: roster connection ls)
         name: String,
-        /// Worker to grant to (or --org for the fleet-wide edge)
-        #[arg(value_name = "WORKER")]
+        /// Channel to grant to (or --org for the fleet-wide edge)
+        #[arg(value_name = "CHANNEL")]
         worker: Option<String>,
-        /// Fleet-wide edge: every current and future worker
+        /// Fleet-wide edge: every current and future channel
         #[arg(long)]
         org: bool,
         /// Scope this edge to provider dimensions, e.g. servers=111,222 or
@@ -338,12 +338,12 @@ enum ConnectionCmd {
         #[arg(long, value_name = "DIM=IDS")]
         restrict: Vec<String>,
     },
-    /// Withdraw a worker's edge on a connection (the connection stays)
+    /// Withdraw a channel's edge on a connection (the connection stays)
     Revoke {
         /// Connection name (see: roster connection ls)
         name: String,
-        /// Worker whose edge to withdraw (or --org for the fleet-wide edge)
-        #[arg(value_name = "WORKER")]
+        /// Channel whose edge to withdraw (or --org for the fleet-wide edge)
+        #[arg(value_name = "CHANNEL")]
         worker: Option<String>,
         /// The fleet-wide edge
         #[arg(long)]
@@ -460,7 +460,7 @@ enum WorkerCmd {
 
 #[derive(Subcommand)]
 enum TaskCmd {
-    /// File a task for a worker
+    /// File a task for a channel
     Add {
         /// The worker to file it for
         worker: String,
@@ -487,7 +487,7 @@ enum TaskCmd {
     },
     /// List tasks — queued, recurring, and recent outcomes
     Ls {
-        /// Only this worker's tasks (omit for all workers)
+        /// Only this channel's tasks (omit for every channel)
         worker: Option<String>,
         /// Machine-readable JSON
         #[arg(long)]
@@ -509,8 +509,8 @@ enum TaskCmd {
 enum RunsCmd {
     /// List past sessions, whoever they were attributed to
     Ls {
-        /// Only sessions attributed to this worker
-        #[arg(long)]
+        /// Only sessions attributed to this channel
+        #[arg(long = "channel", alias = "worker")]
         worker: Option<String>,
         /// Show at most this many
         #[arg(long, default_value_t = 20)]

@@ -129,22 +129,23 @@ carrying a participant id or a message id is exposed whatever it claims.
 
 Two things are deliberately *not* evidence. The **channel** a run belongs
 to says who owns it, not who was in it: a queued task belongs to a room
-without anyone being present, and since every run now belongs to a channel,
+without anyone being present, and every run belongs to a channel, so
 reading channel identity here would mark every run exposed and quietly
 weld every gated repo shut. **Role** is authority, not exposure: an
 operator's own `host-op` invocation from the CLI has a role and no
 conversation whatsoever.
 
-| Run | Gated-repo clones |
-|---|---|
-| carried interaction content | read-only, push refused |
-| clean-room eligible | writable, push granted |
+| Run | Gated-repo clones | Room record | Room memory |
+|---|---|---|---|
+| carried interaction content | read-only, push refused | mounted | readable (writable in a live session) |
+| clean-room eligible | writable, push granted | absent | an empty directory |
 
 The model never chooses its privilege; the host's declaration does, and
 nothing a box can write carries it. The predicate is evaluated **once per
 run** and feeds all three consumers — the gated-repo clones, the room-record
-mount, and memory recall — so a clean run cannot end up with both a writable
-clone and the room's history. An unreadable or missing run context fails
+mount, and memory — so a clean run cannot hold both a writable clone and the
+room's account of its people; its memory directory is masked empty rather
+than merely unwritable. An unreadable or missing run context fails
 closed as conversation. The enforcement point is the ref write — the push
 refuses a run that carried interaction content — backed by the read-only
 mount. Reading is fine: world→person is the safe direction.

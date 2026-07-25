@@ -3,9 +3,12 @@
 Every channel has one durable directory: `data/channels/<slug>/store/`,
 bind-mounted read-write at `$HOME/store` in **every** run that channel owns
 — chat session, queued task, CLI run alike. It is that room's own space: no
-reserved layout, no filename rules, no review gate. Notes, records, working
-files, project directories, whole git repositories — the worker organizes it
-the way it wants to find things again, and the briefing tells it so.
+review gate, and beyond two names the host reads (`memory/`, below, and
+`prompt.md`, the worker's own standing notes) no reserved layout and no
+filename rules. Notes, records, working files, project directories, whole
+git repositories — the worker organizes it the way it wants to find things
+again, and the briefing tells it so. Linked surfaces are one channel, so
+they share one store by construction.
 
 No other channel can reach it. The store is not scoped by a rule the model
 is asked to observe; it is simply the only store bind-mounted into that
@@ -18,18 +21,17 @@ auto-provisioned rw host-dir grant — which is why it appears in
 
 ## The room's memory
 
-A conversation's memory of its people lives with the conversation, at
-`$HOME/channel/store/memory/memory.jsonl` — not in the global store and not
-anywhere another room can read. The practice belongs to the worker: the
-briefing teaches it to consult that file when someone rings familiar and to
-record what deserves keeping; the host only reads it into each run's input
-([memory.md](memory.md)).
+A conversation's memory of its people lives inside its own store, at
+`$HOME/store/memory/memory.jsonl` — nowhere another room can read. The
+practice belongs to the worker: it consults that file when someone rings
+familiar and records what deserves keeping; the host only reads a bounded
+window of it into each run's input ([memory.md](memory.md)).
 
-Writing it is the room's privilege. The memory directory mounts read-write
-in the room's own interactive runs and **read-only** in the tasks that room
-files — a task may use what the room knows and report anything new back
-there, where a later turn can record it. Runs that serve no room have no
-memory at all.
+Writing it is the room's privilege. The memory directory is read-write in
+the room's own interactive runs and mounts **read-only** in the tasks that
+room files — a task may use what the room knows and report anything new back
+there, where a later turn can record it. Runs that serve no conversation get
+an empty directory in its place.
 
 ## The host's side of the bargain
 
@@ -42,17 +44,22 @@ execution vector, and this rule is the whole defense.
 sweep), the host takes an rsync snapshot into
 `data/channels/<slug>/store-snapshots/`, hardlinked against the previous
 one so N snapshots cost roughly one full copy plus deltas. The last 14
-are kept (`[storage] store.snapshots` in org.toml; `0` disables). The
-snapshot pass holds the store lock, so a git repo inside is never
-captured mid-write, and it records an itemized change list in the run
-dir (`store-changes.txt`) — "what did run X change?" stays answerable.
+are kept (`[store] snapshots` in org.toml; `0` disables). A pass that
+finds nothing changed keeps no snapshot, so an idle channel's history
+doesn't rotate away. The snapshot pass holds the store lock, so a git
+repo inside is never captured mid-write, and it records an itemized
+change list in the run dir (`store-changes.txt`) — "what did run X
+change?" stays answerable.
 
 Snapshots protect against **bad runs, not disk loss** — they live on the
 same disk, inside the data root. Disk loss remains what your backup of
 `data/` is for.
 
 **Restore** is a real command, and it is always undoable — the current
-state is snapshotted before it is overwritten:
+state is snapshotted before it is overwritten. There is one store per
+channel, so a restore covers the whole of it, the room's memory included;
+only the coordination locks under `store/.locks/` stay out of both
+snapshot and restore, being state rather than content:
 
 ```bash
 roster channel restore discord-rototo-general --list     # available snapshots
@@ -82,22 +89,6 @@ sharing one checkout is how repos corrupt; the briefing says so.)
 The locks are advisory — a run that skips them can tear a shared file.
 That is an accepted failure mode: contention is rare, and the recovery is
 a restore, not data loss.
-
-## The conversation's own space
-
-Beside the working store, the conversation itself has a durable space —
-`data/channels/<slug>/channel-stores/<id>/`, mounted read-write at
-`$HOME/channel/store` in exactly the runs that carry that conversation
-(live sessions and relays; a clean task gets neither the history nor this
-space — conversation material follows the conversation). Linked surfaces
-share it by construction, since they are one conversation. It is where the
-room's memory lives, and the briefing tells the worker what else belongs
-here: material about this room and its people, rather than its working
-files.
-
-These ride the same snapshot rotation as the store, in a reserved
-`.channel-stores/` subtree of each snapshot, so one restore covers both
-sides.
 
 ## Other granted directories
 

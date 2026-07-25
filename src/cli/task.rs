@@ -205,7 +205,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !tasks.is_empty() {
         println!(
             "{:<12}  {:<10}  {:<12}  {:<9}  {:<17}  {:<17}  PROMPT",
-            "TASK", "WORKER", "STATE", "STANDING", "SCHEDULED", "UPDATED (UTC)"
+            "TASK", "CHANNEL", "STATE", "STANDING", "SCHEDULED", "UPDATED (UTC)"
         );
         for t in &tasks {
             let prompt = crate::run::runlog::one_line(&t.prompt, 44);
@@ -231,7 +231,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !recurring.is_empty() {
         println!(
             "\n{:<12}  {:<10}  {:<16}  {:<9}  PROMPT",
-            "RECURRING", "WORKER", "SCHEDULE", "STANDING"
+            "RECURRING", "CHANNEL", "SCHEDULE", "STANDING"
         );
         for r in &recurring {
             println!(
@@ -248,7 +248,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !recent.is_empty() {
         println!(
             "\n{:<12}  {:<10}  {:<12}  {:<17}  PROMPT (failed: the error)",
-            "RECENT", "WORKER", "OUTCOME", "FINISHED (UTC)"
+            "RECENT", "CHANNEL", "OUTCOME", "FINISHED (UTC)"
         );
         for (ts, t) in &recent {
             let note = match (&t.state[..], &t.error) {

@@ -51,7 +51,9 @@ judge is the security floor; budgets are an opt-in ceiling).
 Off by default, and the default is load-bearing: a bot sees every room it was
 invited to — including Discord *categories* that carry no conversation at all
 — and each channel is a whole mind with a store, a task partition and a
-snapshot rotation. The authored counterpart is one command:
+snapshot rotation. With it off, only channels the operator named are served;
+a message from any other room is ignored, with one log line per room naming
+the command that would serve it. The authored counterpart is one command:
 
 ```bash
 roster channel add ops 1451951375079
@@ -91,10 +93,10 @@ wake_on_resolve = true       # file a continuation task when the gate resolves
 ```
 
 Executors: `message-user`, `email`, `identity`, `purpose`,
-`discord`, `slack`, `task`, `term`, `knowledge`. An intent with no grant is
-refused, not gated. See [actions-and-trust.md](actions-and-trust.md).
-(Memory has no executor: the worker writes the room's
-`channel/store/memory/` directly — [memory.md](memory.md).)
+`discord`, `slack`, `task`, `term`, `knowledge`, `skills`, `self`. An intent
+with no grant is refused, not gated. See
+[actions-and-trust.md](actions-and-trust.md). (Memory has no executor: the
+worker writes the room's `store/memory/` directly — [memory.md](memory.md).)
 
 ### `[[trust]]` — the ladder
 
@@ -176,7 +178,7 @@ truncates rather than fails, since the full record stays readable at
 | `recall_char_budget` | 6000 | rendered block cap; oldest unpinned drop first |
 
 Recall is a bounded window into the room's own
-`channel/store/memory/memory.jsonl` ([memory.md](memory.md)) — the worker
+`store/memory/memory.jsonl` ([memory.md](memory.md)) — the worker
 writes and curates the file in that room's interactive runs; the host only
 reads it into each run's input. A run that carries no conversation recalls
 nothing. Channel overlays allowed, like `[context]`.
@@ -223,16 +225,36 @@ max      = 60
 
 A channel's spec may also carry its own `[[grant]]`, `[[action]]`,
 `[[trust]]`, `[[expose]]`, and `[context]`/`[memory]`/`[knowledge]`
-overlays. Overlays merge over org defaults; the knowledge overlay can only
-narrow (disable features, reduce limits) — it cannot re-enable, raise, or
-relax what the org set. Grants, actions and trust are all first-match-wins
-with the deployment's rules consulted first, so a channel spec extends what
-org policy leaves unmatched rather than overruling it.
+overlays.
 
-`heartbeat` and `[channels]` are hard errors here — the first because the
-pulse is the dispatch loop's own host-side tick and periodic work is an
-ordinary recurring template ([work.md](work.md)), the second because a bot
-binds to its connection.
+**Narrowing is enforced, not conventional.** Grants, actions and trust
+compile into one ordered list — connection rules, then this channel's, then
+the deployment's — and the judge, the action lookup and the trust ladder each
+take the first match, so a channel's rule is always reached before
+`org.toml`'s. That order is exactly why the loader constrains what a channel
+may write:
+
+| block | what a channel may say | refused |
+|---|---|---|
+| `[[grant]]` | `verdict = "deny"` | `allow` and `tunnel` — egress is granted deployment-wide |
+| `[[action]]` | an action `org.toml` already grants, at a trust level no looser (`auto` > `earned` > `gate`) | an action the deployment withheld; a trust level above the deployment's |
+| `[[trust]]` | `level = "gate"` | `auto`, `earned` |
+| `[[budget.limit]]` | any limit — every applicable one binds, so a channel cap narrows by construction | currencies, vars and meters, which are deployment-level |
+
+A spec that would widen is a config error naming the channel and the rule, so
+it never loads at all. The `[context]` and `[memory]` overlays merge over the
+deployment's defaults; the `[knowledge]` overlay may only disable features and
+reduce limits — it cannot re-enable, raise, or relax what `org.toml` set.
+
+This is the one config file a room may write for itself: `file_update` is a
+check-and-set edit validated against exactly these rules before it lands, and
+reverted if the result breaks the wider config
+([actions-and-trust.md](actions-and-trust.md)).
+
+`heartbeat`, `[[trigger]]` and `[channels]` are hard errors here — the first
+two because the pulse is the dispatch loop's own host-side tick and periodic
+work is an ordinary recurring template in the channel's schedule
+([work.md](work.md)), the third because a bot binds to its connection.
 
 ## connections/\<name\>.toml
 

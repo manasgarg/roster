@@ -482,7 +482,16 @@ fn resolve_followup(g: &Gate) {
         "A previous action you proposed — {} (gate {}) — {}. Decide whether any follow-up is needed; if not, you are done.",
         g.intent, g.id, outcome
     );
-    let context = json!({ "resolved_gate": { "id": g.id, "intent": g.intent, "state": g.state, "result": g.result, "decided_by": g.decided_by, "note": g.decision_note } });
+    let mut context = json!({ "resolved_gate": { "id": g.id, "intent": g.intent, "state": g.state, "result": g.result, "decided_by": g.decided_by, "note": g.decision_note } });
+    // The continuation inherits the filing run's exposure. Its prompt embeds
+    // the gate's result and decision note verbatim, and a gate proposed
+    // mid-conversation carries text that may quote the room — filing that
+    // clean would launder person-data into a run holding writable gated
+    // clones, straight through the boundary the clean-room rule exists to
+    // hold (docs/repos.md).
+    if crate::mind::memory::load_run_context(&g.run_id).carries_interaction() {
+        context["inbound"] = json!(true);
+    }
     let _ = crate::work::tms::add(
         &short,
         crate::work::tms::Draft {

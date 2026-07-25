@@ -248,6 +248,9 @@ fn task_memory_context(task: &tms::Task) -> crate::mind::memory::RunContext {
         // — not from whether a channel is attached. A `file_task` bridge task
         // carries routing tags for a room while holding none of its content,
         // and that is exactly the shape that stays clean-room eligible.
+        // `inbound` is set by relays and by a gate continuation whose filing
+        // run was exposed — either way it means someone's words are in this
+        // run's prompt.
         exposure: match d.is_null() && task.context.get("inbound").is_none() {
             true => crate::mind::memory::Exposure::Clean,
             false => crate::mind::memory::Exposure::Conversation,

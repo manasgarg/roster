@@ -88,7 +88,8 @@ pub async fn run(cap: usize, once: bool, no_listen: bool, addr: Option<&str>) ->
         let plan = crate::channel::listen::plan();
         if plan.is_empty() {
             eprintln!(
-                "listeners: none configured (a worker opts in via [channels] in its worker.toml)"
+                "listeners: none configured (declare a bot's listener with `listen` on \
+                 its connection file, or: roster connection add discord)"
             );
         }
         for (worker, platform, credential) in plan {

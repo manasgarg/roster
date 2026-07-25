@@ -1,14 +1,15 @@
 //! `roster channel` — manage channels (conversations). `trust`/`untrust` is the
 //! security designation (a trusted channel's non-admin participants may
-//! administer, and the worker replies there without a gate; an untrusted
-//! channel's are content-only). Everything else is tuning, through one uniform
+//! administer, and replies land there without a gate; an untrusted channel's
+//! are content-only). Everything else is tuning, through one uniform
 //! `set <id> <key> <value>`. The Discord `/channel …` slash commands map here.
 
 use crate::channel::discord::{self, ChannelSettings};
 use crate::util::BErr;
 
-const SET_KEYS: &str =
-    "mode, memory, memory-inferred, memory-kinds, memory-retention, memory-notes, memory-chars";
+/// Every key `set` accepts. Naming one it rejects sends the operator (and
+/// the docs) after a setting that does not exist.
+const SET_KEYS: &str = "mode";
 
 /// A channel's human identity: its linked surfaces, what the listener
 /// learned ("#general @ rototo", "DM with jane"), or derived for terminal

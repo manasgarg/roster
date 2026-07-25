@@ -306,7 +306,7 @@ enum ConnectionCmd {
         /// Environment variable exposed to the worker (default: <NAME>_TOKEN)
         #[arg(long)]
         env: Option<String>,
-        /// Allowed HTTP method (repeatable; default: GET)
+        /// Allowed HTTP method (repeatable; default: every method)
         #[arg(long)]
         method: Vec<String>,
         /// Which use(s) to set up on a multi-use provider (channel, capability)

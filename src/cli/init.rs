@@ -4,9 +4,9 @@
 use crate::paths;
 use crate::util::BErr;
 
-const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to every worker (scope "org");
-# per-worker overlays live in workers/<name>/worker.toml. Config loads live:
-# check edits with `roster server validate`.
+const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to every channel (scope "org").
+# A channel may narrow this in channels/<slug>/channel.toml; it can never
+# widen it. Config loads live: check edits with `roster server validate`.
 
 # pi + the box extensions are baked into the box image, which the server
 # pulls automatically (ghcr.io/manasgarg/roster-box:latest). Overrides, for
@@ -25,13 +25,13 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 #                         # mind with a store of its own. Add rooms explicitly:
 #                         #   roster channel add <name> <surface-id>
 
-# Egress grants shared by all workers, e.g.:
+# Egress grants shared by every channel, e.g.:
 # [[grant]]
 # name = "web-fetch"
 # match = { host = "*", method = "GET" }
 # verdict = "allow"
 
-# Actions workers may propose ([[action]]), the trust ladder ([[trust]]),
+# Actions a channel may propose ([[action]]), the trust ladder ([[trust]]),
 # and budgets ([budget] + [[budget.limit]]) — full reference and worked
 # examples: docs/configuration.md in the roster repo
 # (https://github.com/manasgarg/roster).
@@ -51,10 +51,11 @@ that's fixed about you. The rest of who you are takes shape through the work you
 do and the people you do it with.
 "#;
 
-fn dirs() -> [(&'static str, std::path::PathBuf); 9] {
+fn dirs() -> [(&'static str, std::path::PathBuf); 10] {
     [
         ("config", paths::config_root()),
         ("config/channels", paths::channels_config_dir()),
+        ("config/connections", paths::connections_dir()),
         ("data", paths::data_root()),
         ("data/vault", paths::vault_dir()),
         ("data/channels", paths::channels_dir()),
@@ -66,9 +67,9 @@ fn dirs() -> [(&'static str, std::path::PathBuf); 9] {
 }
 
 /// Bring the deployment roots into existence, quietly — called on every
-/// command, so there is no first-run ceremony: install → `roster worker
-/// init <name>` → go. Idempotent, cheap on the happy path, and it never
-/// overwrites an existing file.
+/// command, so there is no first-run ceremony: install → `roster talk` → go.
+/// Idempotent, cheap on the happy path, and it never overwrites an existing
+/// file.
 pub fn ensure() -> Result<(), BErr> {
     for (_, dir) in dirs() {
         if !dir.exists() {

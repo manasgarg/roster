@@ -571,6 +571,7 @@ fn bind_channel(platform: &str, credential: &str, hosts: &[String], env: &str) -
         );
         return Ok(());
     }
+    std::fs::create_dir_all(crate::paths::connections_dir())?;
     let path = crate::paths::connections_dir().join(format!("{credential}.toml"));
     let hosts: Vec<String> = if hosts.is_empty() {
         vec![format!("{platform}.com")]

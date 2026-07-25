@@ -68,6 +68,30 @@ pub fn connections_dir() -> PathBuf {
     config_root().join("connections")
 }
 
+/// The deployment's identity — who this Roster *is*, on every surface it
+/// speaks through. There is exactly one
+/// (docs/plans/one-identity-one-room.md): a second persona is a second
+/// deployment under its own `ROSTER_ROOT`, not a second file here.
+pub fn identity_file() -> PathBuf {
+    config_root().join("identity.md")
+}
+
+/// Per-channel config — optional, and only ever *narrowing*. A channel with
+/// no directory here runs on the deployment's policy, which is the normal
+/// case; nothing machine-writes into it.
+pub fn channels_config_dir() -> PathBuf {
+    config_root().join("channels")
+}
+
+pub fn channel_config_dir(slug: &str) -> PathBuf {
+    channels_config_dir().join(slug)
+}
+
+/// A channel's spec: grants and budgets it narrows, and its settings.
+pub fn channel_spec_file(slug: &str) -> PathBuf {
+    channel_config_dir(slug).join("channel.toml")
+}
+
 pub fn workers_dir() -> PathBuf {
     config_root().join("workers")
 }

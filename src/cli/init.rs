@@ -15,6 +15,16 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 # image = "roster-box"      # a locally built image (docker build -t roster-box -f box/Dockerfile .)
 # dir = "/path/to/roster"   # mount a checkout over the baked engine
 
+# This deployment is one identity — identity.md beside this file, speaking on
+# every surface. A second persona is a second deployment (its own ROSTER_ROOT),
+# never a second identity here.
+# [fleet]
+# autoprovision = false   # may a room nobody configured become a channel on
+#                         # its first message? Off by default: a bot sees every
+#                         # room it was invited to, and each channel is a whole
+#                         # mind with a store of its own. Add rooms explicitly:
+#                         #   roster channel add <name> <surface-id>
+
 # Egress grants shared by all workers, e.g.:
 # [[grant]]
 # name = "web-fetch"
@@ -27,10 +37,25 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 # (https://github.com/manasgarg/roster).
 "#;
 
-fn dirs() -> [(&'static str, std::path::PathBuf); 10] {
+/// A deliberately minimal identity: a name, and the fact of being a digital
+/// worker. Everything else is shaped later — by the admin editing this file,
+/// or by a gated proposal. Operating principles live in the runtime policy,
+/// not here.
+///
+/// There is exactly one of these per deployment
+/// (docs/plans/one-identity-one-room.md). Every channel speaks as this.
+const STARTER_IDENTITY: &str = r#"# elf
+
+Your name is elf. You're a worker — a colleague made of software, not a human.
+That's all that's fixed about you. The rest of who you are takes shape through
+the work you do and the people you do it with.
+"#;
+
+fn dirs() -> [(&'static str, std::path::PathBuf); 11] {
     [
         ("config", paths::config_root()),
         ("config/workers", paths::workers_dir()),
+        ("config/channels", paths::channels_config_dir()),
         ("data", paths::data_root()),
         ("data/vault", paths::vault_dir()),
         ("data/workers", paths::workers_data_dir()),
@@ -55,12 +80,41 @@ pub fn ensure() -> Result<(), BErr> {
     let org = paths::org_file();
     if !org.exists() {
         std::fs::write(&org, STARTER_ORG)?;
+        seed_identity()?;
         eprintln!(
             "roster: initialized a fresh deployment (org.toml at {})",
             org.display()
         );
     }
     Ok(())
+}
+
+/// Write the starter identity — but only into a deployment that has none of
+/// its own anywhere.
+///
+/// This runs on a path reached by every command, and the deployment identity
+/// *outranks* the per-worker files it is replacing. Seeding unconditionally
+/// would therefore rename a live worker to "elf" on its next command, with
+/// no edit and no warning. Tie it to a genuinely fresh deployment instead:
+/// an existing one gets its identity from the home-room migration, which is
+/// explicit about what it moves.
+fn seed_identity() -> Result<(), BErr> {
+    let identity = paths::identity_file();
+    if identity.exists() || existing_worker_identity() {
+        return Ok(());
+    }
+    std::fs::write(&identity, STARTER_IDENTITY)?;
+    Ok(())
+}
+
+/// Does any worker already have an identity of its own? Their existence is
+/// what makes a deployment pre-migration rather than fresh.
+fn existing_worker_identity() -> bool {
+    std::fs::read_dir(paths::workers_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().join("identity.md").is_file() || e.path().join("charter.md").is_file())
 }
 
 /// The loud explicit form — harmless, kept for muscle memory and scripts.
@@ -78,6 +132,20 @@ pub fn run() -> Result<(), BErr> {
         std::fs::write(&org, STARTER_ORG)?;
         println!("created {:<15} {}", "org.toml", org.display());
     }
+    let identity = paths::identity_file();
+    let had_identity = identity.exists();
+    seed_identity()?;
+    match (had_identity, identity.exists()) {
+        (true, _) => println!("kept    {:<15} {}", "identity.md", identity.display()),
+        (false, true) => println!("created {:<15} {}", "identity.md", identity.display()),
+        // Left alone on purpose: this deployment still has per-worker
+        // identities, and the migration is what folds them into one.
+        (false, false) => println!(
+            "skipped {:<15} {} (workers still hold their own)",
+            "identity.md",
+            identity.display()
+        ),
+    }
     println!(
         "\nnext: edit {} (grants, actions, budgets), then\n  roster worker add <name>\n  roster connection add anthropic   (a model credential — workers need one)\n  roster server validate\n  roster server start",
         org.display()
@@ -87,4 +155,51 @@ pub fn run() -> Result<(), BErr> {
         paths::config_root().display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The deployment identity outranks the per-worker files, so seeding it
+    /// into a deployment that still has workers would rename a live worker
+    /// to "elf" with no edit and no warning. `ensure()` runs on every
+    /// command, which makes that a one-keystroke accident rather than a
+    /// hypothetical.
+    #[test]
+    fn seeding_never_overrides_a_deployment_that_still_has_workers() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        // A pre-migration deployment: a worker with its own identity.
+        let worker = paths::worker_dir("dobby");
+        std::fs::create_dir_all(&worker).unwrap();
+        std::fs::write(worker.join("identity.md"), "# dobby\n").unwrap();
+
+        seed_identity().unwrap();
+        assert!(
+            !paths::identity_file().exists(),
+            "seeding must not silently outrank a live worker's identity"
+        );
+
+        // A fresh deployment gets one.
+        let fresh = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", fresh.path());
+        std::fs::create_dir_all(paths::config_root()).unwrap();
+        seed_identity().unwrap();
+        assert!(paths::identity_file().is_file());
+
+        // And an existing one is never clobbered.
+        std::fs::write(paths::identity_file(), "# mine\n").unwrap();
+        seed_identity().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths::identity_file()).unwrap(),
+            "# mine\n"
+        );
+
+        std::env::remove_var("ROSTER_ROOT");
+    }
 }

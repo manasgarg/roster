@@ -241,6 +241,37 @@ impl Default for BoxPolicy {
     }
 }
 
+/// `[fleet]` in org.toml — deployment-wide settings that have no narrower
+/// home now that the channel owns everything else
+/// (docs/plans/one-identity-one-room.md).
+#[derive(Debug, Clone, Default)]
+pub struct FleetPolicy {
+    /// May a listener mint a channel for a room nobody configured?
+    ///
+    /// Off by default, and that default is load-bearing: a bot sees every
+    /// room it has been invited to, including Discord *categories* that
+    /// carry no conversation at all, and each channel is a whole mind with
+    /// a store, a queue and a snapshot rotation. Opting in is cheap; opting
+    /// out after fifty rooms have been minted is not.
+    pub autoprovision: bool,
+}
+
+fn parse_fleet_policy(v: Option<&toml::Value>, errors: &mut Vec<String>) -> FleetPolicy {
+    let d = FleetPolicy::default();
+    let Some(v) = v else { return d };
+    let autoprovision = match v.get("autoprovision") {
+        None => d.autoprovision,
+        Some(x) => match x.as_bool() {
+            Some(b) => b,
+            None => {
+                errors.push("org.toml [fleet] autoprovision: must be true or false".into());
+                d.autoprovision
+            }
+        },
+    };
+    FleetPolicy { autoprovision }
+}
+
 fn parse_box_policy(v: Option<&toml::Value>) -> BoxPolicy {
     let d = BoxPolicy::default();
     let Some(v) = v else { return d };
@@ -313,6 +344,9 @@ pub struct Loaded {
     pub box_image: String,
     /// `[box]` — container hardening/resource envelope and session ceilings.
     pub box_policy: BoxPolicy,
+    /// `[fleet]` — deployment-wide settings: autoprovisioning and where the
+    /// one identity lives.
+    pub fleet: FleetPolicy,
 }
 
 /// Parse and validate everything, collecting every error (not just the first).
@@ -394,6 +428,7 @@ pub fn load() -> Result<Loaded, Vec<String>> {
     };
 
     let box_policy = parse_box_policy(org.get("box"));
+    let fleet = parse_fleet_policy(org.get("fleet"), &mut errors);
 
     let workers_dir = paths::workers_dir();
     if workers_dir.is_dir() {
@@ -691,6 +726,7 @@ pub fn load() -> Result<Loaded, Vec<String>> {
         engine_dir,
         box_image,
         box_policy,
+        fleet,
     })
 }
 

@@ -176,6 +176,13 @@ enum ApprovalsCmd {
 
 #[derive(Subcommand)]
 enum ChannelCmd {
+    /// Declare a room this deployment serves, under a name you pick
+    Add {
+        /// A name for the channel (lowercase letters, digits, dashes)
+        slug: String,
+        /// The platform surface id it serves (a Discord/Slack channel id)
+        surface_id: String,
+    },
     /// All configured channels
     Ls {
         /// Machine-readable JSON
@@ -702,6 +709,7 @@ async fn main() {
 fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         None => cli::channel::ls(false),
+        Some(ChannelCmd::Add { slug, surface_id }) => cli::channel::add(&slug, &surface_id),
         Some(ChannelCmd::Ls { json }) => cli::channel::ls(json),
         Some(ChannelCmd::Show { channel_id }) => cli::channel::show(&channel_id),
         Some(ChannelCmd::Trust { channel_id }) => cli::channel::set_trust(&channel_id, true),

@@ -220,6 +220,11 @@ fn merge_surface_material(name: &str, sid: &str) {
     }
 }
 
+/// Every channel the registry names, in slug order.
+pub fn registered() -> Vec<String> {
+    load().channels.keys().cloned().collect()
+}
+
 /// Would this slug collide with something that already exists? Checks the
 /// registry and the record directories alike: a slug and a native id share
 /// one namespace under `data/channels/`, which is exactly the collision
@@ -241,29 +246,53 @@ fn slug_taken(slug: &str) -> bool {
 /// cursors are built from platform-native ids and belong to the surface, not
 /// to the conversation. That is the same split linking already makes.
 ///
-/// Callers arrive with `roster channel add` and the home-room migration; the
-/// registry lands first so nothing has to mint slugs two different ways.
-#[allow(dead_code)]
+/// The slug is derived from what the listener learned about the room. This
+/// is the unattended path — autoprovisioning and the home-room migration.
+/// For a name the operator chose, see [`adopt_as`].
+#[allow(dead_code)] // caller lands with autoprovisioning
 pub fn adopt(surface_id: &str) -> Result<String, String> {
     if let Some(existing) = in_registry(surface_id) {
         return Ok(existing);
-    }
-    if !safe_component(surface_id) {
-        return Err(format!("\"{surface_id}\" is not a safe surface id"));
     }
     let meta = crate::channel::discord::channel_meta(surface_id);
     let base = crate::channel::slug::derive(surface_id, meta.as_ref());
     // The surface's own record is not a collision with itself.
     let slug = crate::channel::slug::disambiguate(&base, |s| s != surface_id && slug_taken(s));
+    adopt_as(surface_id, &slug)?;
+    Ok(slug)
+}
 
+/// Adopt a surface under a slug the operator picked (`roster channel add`).
+///
+/// Unlike [`link`], this admits group rooms: naming a room you want served
+/// is not the same act as merging two conversations into one, and only the
+/// latter can leak an audience into another.
+pub fn adopt_as(surface_id: &str, slug: &str) -> Result<(), String> {
+    if !crate::channel::slug::valid(slug) {
+        return Err(format!(
+            "\"{slug}\" is not a valid channel name — lowercase letters, digits and \
+             single dashes, starting with a letter"
+        ));
+    }
+    if !safe_component(surface_id) {
+        return Err(format!("\"{surface_id}\" is not a safe surface id"));
+    }
+    if let Some(existing) = in_registry(surface_id) {
+        return Err(format!(
+            "surface \"{surface_id}\" already belongs to channel \"{existing}\""
+        ));
+    }
+    if slug != surface_id && slug_taken(slug) {
+        return Err(format!("\"{slug}\" already names a channel"));
+    }
     let mut reg = load();
     reg.channels
-        .entry(slug.clone())
+        .entry(slug.to_string())
         .or_default()
         .push(surface_id.to_string());
     save(&reg)?;
-    merge_surface_material(&slug, surface_id);
-    Ok(slug)
+    merge_surface_material(slug, surface_id);
+    Ok(())
 }
 
 /// Remove a surface from its linked channel. The channel (and its history

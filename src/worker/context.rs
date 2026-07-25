@@ -665,22 +665,26 @@ fn briefing_json(items: &[BriefingItem], omitted: usize) -> String {
     .unwrap_or_default()
 }
 
+/// Who this deployment *is*. There is exactly one identity
+/// (docs/plans/one-identity-one-room.md), so `config/identity.md` answers
+/// for every channel and every surface; the per-worker files are read only
+/// until the home-room migration folds them into it.
+///
+/// Resolution order matters for the prompt cache as much as for correctness:
+/// a deployment-wide identity keeps the `WorkerStable` prefix identical
+/// across every room, where a per-entity one forks it N ways.
 fn read_identity(worker: &str) -> Result<Option<(String, String)>, String> {
-    let worker_dir = paths::worker_dir(worker);
-    for path in [identity_path(worker), legacy_charter_path(worker)] {
-        if let Some(text) = read_optional_text(&path)? {
+    let deployment = paths::identity_file();
+    let legacy = [identity_path(worker), legacy_charter_path(worker)];
+    for path in std::iter::once(&deployment).chain(legacy.iter()) {
+        if let Some(text) = read_optional_text(path)? {
             return Ok(Some((text, path.display().to_string())));
         }
     }
-    if worker_dir.exists() {
-        Err(format!(
-            "worker {worker} has no readable non-empty identity.md (or legacy charter.md)"
-        ))
-    } else {
-        Err(format!(
-            "unknown worker {worker}; create it with: roster worker add {worker}"
-        ))
-    }
+    Err(format!(
+        "this deployment has no readable non-empty identity — write one at {}",
+        deployment.display()
+    ))
 }
 
 fn identity_path(worker: &str) -> PathBuf {
@@ -1274,6 +1278,43 @@ mod tests {
     fn history_record(ts: &str, author: &str, text: &str) -> Value {
         json!({ "ts": ts, "author_id": author, "author": author,
                 "role": "trusted", "content": text, "attachments": [] })
+    }
+
+    /// One deployment, one identity: `config/identity.md` answers for every
+    /// channel, and it outranks the per-worker files it replaces. The
+    /// per-worker fallback exists only until the home-room migration folds
+    /// them in — so both orderings are pinned here.
+    #[test]
+    fn deployment_identity_outranks_the_per_worker_files() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        // Nothing written anywhere: the error names where to write it, and
+        // names the deployment file rather than a worker.
+        let err = read_identity("dobby").unwrap_err();
+        assert!(err.contains("identity.md"), "{err}");
+        assert!(!err.contains("worker add"), "{err}");
+
+        // A pre-migration deployment still reads the worker's own file.
+        let worker_dir = paths::worker_dir("dobby");
+        std::fs::create_dir_all(&worker_dir).unwrap();
+        std::fs::write(worker_dir.join("identity.md"), "# dobby\nper-worker\n").unwrap();
+        let (text, source) = read_identity("dobby").unwrap().unwrap();
+        assert!(text.contains("per-worker"), "{text}");
+        assert!(source.contains("workers"), "{source}");
+
+        // Once the deployment has one, it wins — for every worker alike.
+        std::fs::write(paths::identity_file(), "# elf\ndeployment-wide\n").unwrap();
+        for who in ["dobby", "looper", "anyone"] {
+            let (text, source) = read_identity(who).unwrap().unwrap();
+            assert!(text.contains("deployment-wide"), "{who}: {text}");
+            assert!(!source.contains("workers"), "{who}: {source}");
+        }
+
+        std::env::remove_var("ROSTER_ROOT");
     }
 
     #[test]

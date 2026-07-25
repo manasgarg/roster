@@ -34,15 +34,87 @@ pub fn describe(channel_id: &str) -> String {
     "-".into()
 }
 
+/// `roster channel add <slug> <surface-id>` — declare a room this
+/// deployment serves, under a name you pick.
+///
+/// This is the authored counterpart to autoprovisioning: with
+/// `[fleet] autoprovision = false` (the default) it is the *only* way a room
+/// becomes a channel, which is what keeps a bot's invitation list from
+/// minting a mind per room.
+pub fn add(slug: &str, surface_id: &str) -> Result<(), BErr> {
+    crate::channel::links::adopt_as(surface_id, slug)?;
+
+    // The config directory is scaffolded, not required: a channel with no
+    // spec runs on deployment policy, and that is the normal case. What the
+    // file is *for* is narrowing — so it is seeded empty of grants.
+    let spec = crate::paths::channel_spec_file(slug);
+    if !spec.exists() {
+        if let Some(dir) = spec.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(
+            &spec,
+            format!(
+                "# Channel spec — ADMIN-ONLY. Narrows org.toml at scope \"org/{slug}\".\n\
+                 # A channel may only tighten what the deployment grants, never widen it.\n\
+                 slug = \"{slug}\"\n"
+            ),
+        )?;
+        println!("created {}", spec.display());
+    }
+
+    println!("channel {slug} now serves surface {surface_id}");
+    println!("  identity  {} (deployment-wide)", identity_source());
+    println!("\nnext: roster channel show {slug}");
+    Ok(())
+}
+
+/// Where this deployment's identity is read from — one file, every channel.
+fn identity_source() -> String {
+    let path = crate::paths::identity_file();
+    match path.is_file() {
+        true => path.display().to_string(),
+        false => format!("{} (not written yet)", path.display()),
+    }
+}
+
+/// Every channel this deployment knows, in one place.
+///
+/// Three things can make a channel real and they do not imply each other: a
+/// settings row (written only when trust or mode leaves its default), a
+/// registry entry (`channel add`, `link`, autoprovisioning), and a config
+/// directory. Listing only the first — which is what `ls` used to do — hides
+/// every channel running on defaults, including one just added.
+fn known_channels() -> std::collections::BTreeMap<String, ChannelSettings> {
+    // BTreeMap, not the settings map's HashMap: a listing that reorders
+    // itself between invocations is hard to read and harder to diff.
+    let mut map: std::collections::BTreeMap<String, ChannelSettings> =
+        discord::channel_settings_all().into_iter().collect();
+    let from_config = std::fs::read_dir(crate::paths::channels_config_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned());
+    for slug in crate::channel::links::registered()
+        .into_iter()
+        .chain(from_config)
+    {
+        map.entry(slug).or_default();
+    }
+    map
+}
+
 pub fn ls(json: bool) -> Result<(), BErr> {
-    let map = discord::channel_settings_all();
+    let map = known_channels();
     if json {
         println!("{}", serde_json::to_string_pretty(&map)?);
         return Ok(());
     }
     if map.is_empty() {
-        println!("no channels configured — channels appear when a worker binds one ([channels] in its worker.toml) or when you talk to a worker in the terminal (roster talk <name>)");
+        println!("no channels configured — add one with: roster channel add <name> <surface-id>");
         println!("until configured, every channel defaults to untrusted, mode=all");
+        println!("{}", autoprovision_note());
         return Ok(());
     }
     println!("{:<22}  {:<28}  {:<9}  MODE", "CHANNEL", "WHERE", "TRUST");
@@ -55,12 +127,26 @@ pub fn ls(json: bool) -> Result<(), BErr> {
             s.mode,
         );
     }
-    println!("\ndetails: roster channel show <id>");
+    println!("\n{}", autoprovision_note());
+    println!("details: roster channel show <id>");
     Ok(())
 }
 
+/// Whether rooms nobody configured get served. Worth stating on every
+/// listing: with it off, silence from a room is policy rather than a fault,
+/// and that is not otherwise visible anywhere.
+fn autoprovision_note() -> String {
+    let on = crate::config::load()
+        .map(|c| c.fleet.autoprovision)
+        .unwrap_or(false);
+    match on {
+        true => "autoprovision on — a room this deployment can see becomes a channel on its first message ([fleet] in org.toml)".into(),
+        false => "autoprovision off — only channels listed here are served; add more with: roster channel add <name> <surface-id>".into(),
+    }
+}
+
 pub fn show(channel_id: &str) -> Result<(), BErr> {
-    let map = discord::channel_settings_all();
+    let map = known_channels();
     let s = map.get(channel_id).cloned().unwrap_or_default();
     let configured = map.contains_key(channel_id);
     println!(

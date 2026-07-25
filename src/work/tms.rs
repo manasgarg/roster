@@ -238,13 +238,29 @@ fn read_partition(worker: &str) -> Partition {
     }
 }
 
-fn save(worker: &str, p: &mut Partition) -> Result<(), BErr> {
+fn save(worker: &str, p: &mut Partition, reason: &str) -> Result<(), BErr> {
+    save_as(worker, p, reason, None)
+}
+
+/// `save`, attributing the revision to the run that caused it.
+fn save_as(
+    worker: &str,
+    p: &mut Partition,
+    reason: &str,
+    run_id: Option<&str>,
+) -> Result<(), BErr> {
     p.version += 1;
     let file = tasks_file(worker);
     let text = format!("{}\n", serde_json::to_string_pretty(p)?);
     // Atomic + fsynced: a power loss just after the rename can't leave a
     // zero-length tasks.json that the next tick would read as empty and save over.
     crate::statefile::write_atomic(&file, text.as_bytes())?;
+    // Every mutation — the worker's and the host's alike — is also recorded
+    // as a commit (work/schedule_repo.rs). History is not state: a failed
+    // commit costs this revision's audit trail, never the plan itself.
+    if let Err(e) = crate::work::schedule_repo::commit(worker, &text, reason, run_id) {
+        eprintln!("tms: {worker} schedule history not recorded ({reason}): {e}");
+    }
     render_view(worker, p);
     Ok(())
 }
@@ -438,7 +454,7 @@ fn migrate_legacy_queue(worker: &str) {
     }
     let _ = std::fs::remove_dir(&qdir); // only removes it when empty
     if imported > 0 {
-        let _ = save(worker, &mut p);
+        let _ = save(worker, &mut p, "migrate legacy queue");
         eprintln!("tms: migrated {imported} legacy queue file(s) for {worker}");
     }
 }
@@ -530,7 +546,7 @@ pub fn add(worker: &str, draft: Draft) -> Result<Task, BErr> {
     };
     p.tasks.push(t.clone());
     check_acyclic(&p.tasks).map_err(|e| -> BErr { e.into() })?;
-    save(worker, &mut p)?;
+    save(worker, &mut p, "file_task")?;
     Ok(t)
 }
 
@@ -806,7 +822,7 @@ pub fn set_tasks(
         tasks,
         recurring,
     };
-    if let Err(e) = save(worker, &mut next) {
+    if let Err(e) = save(worker, &mut next, "set_tasks") {
         return Err(reject(format!("could not persist: {e}"), &current));
     }
     Ok(next)
@@ -852,18 +868,19 @@ fn check_acyclic(tasks: &[Task]) -> Result<(), String> {
 
 fn mutate<F: FnOnce(&mut Partition) -> Result<Option<Task>, String>>(
     worker: &str,
+    reason: &str,
     f: F,
 ) -> Result<Option<Task>, BErr> {
     let _guard = lock_worker(worker)?;
     let mut p = load(worker);
     let out = f(&mut p).map_err(|e| -> BErr { e.into() })?;
-    save(worker, &mut p)?;
+    save(worker, &mut p, reason)?;
     Ok(out)
 }
 
 /// pending → claimed, run id stamped before the box starts.
 pub fn claim(worker: &str, task_id: &str, run_id: &str) -> Result<Task, BErr> {
-    mutate(worker, |p| {
+    mutate(worker, "claim", |p| {
         let t = p
             .tasks
             .iter_mut()
@@ -896,7 +913,7 @@ pub fn finish_with(
     if !matches!(state, "completed" | "failed" | "needs-review" | "pending") {
         return Err(format!("not an outcome state: {state}").into());
     }
-    mutate(worker, |p| {
+    mutate(worker, state, |p| {
         let Some(pos) = p.tasks.iter().position(|t| t.id == task_id) else {
             return Err(format!("no task {task_id}"));
         };
@@ -996,7 +1013,7 @@ pub fn requeue(task_id: &str) -> Result<String, BErr> {
             updated_at: now_rfc3339(),
             ..t
         });
-        save(&worker, &mut p)?;
+        save(&worker, &mut p, "requeue")?;
         return Ok(format!(
             "requeued {id}: {prev} → pending (re-filed from the journal)"
         ));
@@ -1262,7 +1279,7 @@ pub fn due(heartbeats: &HashMap<String, String>) -> Vec<DueWorker> {
             ensure_heartbeat(&worker, &mut p, heartbeats.get(&worker).map(|s| s.as_str()));
         changed |= run_recurrence(&worker, &mut p, &now_str, now);
         if changed {
-            let _ = save(&worker, &mut p);
+            let _ = save(&worker, &mut p, "recurrence + heartbeat");
         }
         let claimable = claimable(&p, &now_str);
         if !claimable.is_empty() {

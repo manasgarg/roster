@@ -311,6 +311,28 @@ written once, against finished machinery.
 
 ## Open questions
 
+- The schedule stays worker-scoped (it is the worker's arbitration of
+  its own time — one queue is the point, and the participant scan
+  already keeps task prompts person-free). But the mounted *view* is
+  currently all-or-nothing: a run serving one room can read the topic
+  of tasks filed from another, private room. If that ever matters, the
+  fix is a per-run filtered view over unchanged worker-scoped storage —
+  view scope and storage scope are independent, like protocol and
+  access. Mechanism sketch: `self/schedule.json` is already
+  host-rendered per mutation, so filtering is a second argument to the
+  render — full detail for this room's, public-origin, and
+  worker-level tasks; topic-redacted stubs (id, state, times, deps, an
+  integrity token) for private-other-room tasks; no filtering in runs
+  without people present (heartbeat curation needs the whole plan, and
+  rooms are the leak vector, not the worker). Write path: accept
+  `set_tasks` only from unfiltered runs (conversations file_task
+  anyway, per the pacing rule; trusted rooms get unfiltered views) —
+  or, if reshapes from filtered rooms ever matter, a merge-by-id
+  validator holding stubs immutable. In engine terms the descriptor
+  grows an optional `view(state, run_context)`; memory's read-only
+  origin-task snapshot is already the first instance of a
+  run-parameterized view.
+
 - Seeding and migration order for governed surfaces beyond the build
   path sketch (skills → schedule/config → memory): anything forcing a
   different order?

@@ -101,15 +101,30 @@ travel everywhere. Memory does not travel.
   `store/skills/memory/`; the worker prompt seed's "one conversation's
   confidences" line stays as the judgment that remains.
 
-## Migration
+## Migration (revised 2026-07-25 against real data)
 
-One pass per worker at upgrade: read `store/memory/memory.jsonl`,
-route each note by its `scope_id` (`discord:<id>`, `term:<name>`, …)
-to the matching channel store's memory file, preserving order and
-records verbatim; leave unrouteable notes in
-`store/memory/legacy.jsonl` and note the split in the worker's
-journal. The old file stays as a backup alongside; recall simply stops
-reading it.
+The planned automatic split — route each note by `scope_id` to a
+channel — does not work: in practice `scope_id` holds a **user**
+identity (`discord:<user>`, `term:<name>`), not a channel, and one
+person speaks in several rooms. There is no mechanical mapping from an
+existing note to the room it was learned in.
+
+What ships instead:
+
+- **Read fallback.** A room with no memory file of its own recalls from
+  the pre-split `store/memory/memory.jsonl`, so nothing is lost on
+  upgrade and no room goes blank. The first note written in a room
+  creates that room's file; from then on the room reads only its own.
+- **Worker-driven migration.** The worker seeds each room's file with
+  what belongs to that room — it is the only party that knows. Where
+  policy-like notes have already moved to `store/prompt.md`
+  (prompt-architecture step 2), the residue is small: person-facts, a
+  handful per room.
+- **Retiring the fallback.** Once a deployment's rooms are seeded, the
+  legacy file moves aside and recall reads only channel files. Until
+  then the fallback is a deliberate transitional over-share — a room
+  may recall a pre-split note learned elsewhere, which is exactly
+  today's behavior, not a regression.
 
 ## The seeded skill
 

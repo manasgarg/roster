@@ -60,6 +60,7 @@ const SEEDS: &[(&str, &str)] = &[
         "self-improvement-workflow",
         include_str!("skills_seed/self-improvement-workflow/SKILL.md"),
     ),
+    ("memory", include_str!("skills_seed/memory/SKILL.md")),
 ];
 
 const SEED_README: &str = "# Skills\n\nHow-to guides for this worker, one directory per skill \

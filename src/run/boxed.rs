@@ -985,6 +985,20 @@ async fn provision_box(
             "-v".into(),
             format!("{}:{CHANNEL_MOUNT}/store", store.display()),
         ]);
+        // The room's memory (docs/plans/channel-scoped-memory.md): written
+        // only in the room's own interactive runs. A task the room filed
+        // gets it read-only — it may use what the room knows, and reports
+        // anything new back there, where a later turn can record it. The
+        // nested bind lands after the store bind (docker mounts by depth),
+        // so read-only wins inside a read-write parent.
+        let memory = store.join("memory");
+        std::fs::create_dir_all(&memory)?;
+        if !task_id.is_empty() {
+            args.extend([
+                "-v".into(),
+                format!("{}:{CHANNEL_MOUNT}/store/memory:ro", memory.display()),
+            ]);
+        }
     }
     // The worker's task partition as a live read view inside self/
     // (docs/work.md): the host rewrites it in place on every mutation;

@@ -337,6 +337,20 @@ pub fn adopt_as(surface_id: &str, slug: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Drop a channel from the registry entirely — the removal counterpart to
+/// [`adopt_as`]. Returns whether anything was there.
+///
+/// `unlink` detaches one surface and leaves the conversation with the rest;
+/// this ends the channel. Its record is archived by the caller.
+pub fn forget(slug: &str) -> Result<bool, String> {
+    let mut reg = load();
+    if reg.channels.remove(slug).is_none() {
+        return Ok(false);
+    }
+    save(&reg)?;
+    Ok(true)
+}
+
 /// Remove a surface from its linked channel. The channel (and its history
 /// and store) stays with the remaining members — nothing is un-shared; the
 /// departing surface starts over as a fresh singleton. A group left with

@@ -1,26 +1,35 @@
 # The store
 
-Every worker has one durable directory: `data/workers/<name>/store/`,
-bind-mounted read-write at `$HOME/store` in **every** run — chat session,
-queued task, CLI run alike. It is the worker's own space: no reserved
-layout, no filename rules, no review gate. Notes, records, working files,
-project directories, whole git repositories — the worker organizes it the
-way it wants to find things again, and the briefing tells it so.
+Every channel has one durable directory: `data/channels/<slug>/store/`,
+bind-mounted read-write at `$HOME/store` in **every** run that channel owns
+— chat session, queued task, CLI run alike. It is that room's own space: no
+reserved layout, no filename rules, no review gate. Notes, records, working
+files, project directories, whole git repositories — the worker organizes it
+the way it wants to find things again, and the briefing tells it so.
+
+No other channel can reach it. The store is not scoped by a rule the model
+is asked to observe; it is simply the only store bind-mounted into that
+container, which is what makes the channel a real confidentiality boundary
+(P1 in [security.md](security.md)).
 
 The store is an ordinary [connection](connections.md) under the hood — an
 auto-provisioned rw host-dir grant — which is why it appears in
 `roster connection ls` alongside everything else.
 
-## Interaction memory lives here
+## The room's memory
 
-The memory practice belongs to the worker: the briefing teaches it to
-consult its memory (`store/memory/`) when someone rings familiar,
-record what deserves keeping, and carry person-facts with discretion —
-what someone says in a private conversation isn't material for another
-room. The store mounts read-write in every run, whether or not
-conversation content is present; unlike
-[gated repos](repos.md), cross-channel discretion here is the worker's
-conduct, not a storage boundary.
+A conversation's memory of its people lives with the conversation, at
+`$HOME/channel/store/memory/memory.jsonl` — not in the global store and not
+anywhere another room can read. The practice belongs to the worker: the
+briefing teaches it to consult that file when someone rings familiar and to
+record what deserves keeping; the host only reads it into each run's input
+([memory.md](memory.md)).
+
+Writing it is the room's privilege. The memory directory mounts read-write
+in the room's own interactive runs and **read-only** in the tasks that room
+files — a task may use what the room knows and report anything new back
+there, where a later turn can record it. Runs that serve no room have no
+memory at all.
 
 ## The host's side of the bargain
 
@@ -31,7 +40,7 @@ execution vector, and this rule is the whole defense.
 
 **Snapshots.** After every run that changed the store (and on a daily
 sweep), the host takes an rsync snapshot into
-`data/workers/<name>/store-snapshots/`, hardlinked against the previous
+`data/channels/<slug>/store-snapshots/`, hardlinked against the previous
 one so N snapshots cost roughly one full copy plus deltas. The last 14
 are kept (`[storage] store.snapshots` in org.toml; `0` disables). The
 snapshot pass holds the store lock, so a git repo inside is never
@@ -46,14 +55,14 @@ same disk, inside the data root. Disk loss remains what your backup of
 state is snapshotted before it is overwritten:
 
 ```bash
-roster worker restore dobby --list          # available snapshots
-roster worker restore dobby                 # newest
-roster worker restore dobby --from 20260719-104432.512
+roster worker restore discord-rototo-general --list     # available snapshots
+roster worker restore discord-rototo-general            # newest
+roster worker restore discord-rototo-general --from 20260719-104432.512
 ```
 
 ## Concurrency between instances
 
-Several runs of one worker can hold the store read-write at once.
+Several runs of one channel can hold its store read-write at once.
 Coordination is `flock(2)` on files under `store/.locks/` — bind mounts
 share the inode, so a lock taken in one box excludes every other box and
 the host, and the kernel releases it if the holder dies. The box ships
@@ -74,25 +83,25 @@ The locks are advisory — a run that skips them can tear a shared file.
 That is an accepted failure mode: contention is rare, and the recovery is
 a restore, not data loss.
 
-## The channel store: per-conversation space
+## The conversation's own space
 
-Beside the global store, each conversation gets its own durable space —
-`data/workers/<name>/channel-stores/<channel>/`, mounted read-write at
-`$HOME/channel/store` in exactly the runs that serve that channel (live
-sessions and tasks carrying its context; a clean task gets neither the
-history nor the store — conversation material follows the conversation).
-Keyed by (worker × channel): linked surfaces share it by construction, and
-two workers serving one channel never share a filesystem. The briefing
-tells the worker what belongs here: material for this room and its people,
-not its global working life.
+Beside the working store, the conversation itself has a durable space —
+`data/channels/<slug>/channel-stores/<id>/`, mounted read-write at
+`$HOME/channel/store` in exactly the runs that carry that conversation
+(live sessions and relays; a clean task gets neither the history nor this
+space — conversation material follows the conversation). Linked surfaces
+share it by construction, since they are one conversation. It is where the
+room's memory lives, and the briefing tells the worker what else belongs
+here: material about this room and its people, rather than its working
+files.
 
-Channel stores ride the same snapshot rotation as the store (a reserved
+These ride the same snapshot rotation as the store (a reserved
 `.channel-stores/` subtree in each snapshot), and restore can pick either
 side:
 
 ```bash
-roster worker restore dobby                      # the global store
-roster worker restore dobby --channel manas      # one conversation's space
+roster worker restore term-manas                 # the working store
+roster worker restore term-manas --channel manas # the conversation's space
 ```
 
 ## Other granted directories

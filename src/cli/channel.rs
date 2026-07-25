@@ -241,7 +241,11 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
     if !crate::channel::links::safe_component(channel_id) {
         return Err(format!("invalid channel id \"{channel_id}\"").into());
     }
-    if let Some(name) = crate::channel::links::in_registry(channel_id) {
+    // Refuse only a genuinely *shared* conversation. The registry names every
+    // channel now, not just linked ones, so "has a registry entry" no longer
+    // means "linked" — membership of more than one surface does.
+    let name = crate::channel::links::logical_of(channel_id);
+    if crate::channel::links::surfaces_of(&name).len() > 1 {
         return Err(format!(
             "\"{channel_id}\" is part of linked channel \"{name}\" — unlink its surfaces first \
              (roster channel show {name}), then remove them individually"
@@ -255,7 +259,10 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
         .into_iter()
         .filter(|w| paths::worker_channel_store_dir(w, channel_id).is_dir())
         .collect();
-    if !record.is_dir() && !configured && store_owners.is_empty() {
+    let registered = crate::channel::links::registered()
+        .iter()
+        .any(|c| c == channel_id);
+    if !record.is_dir() && !configured && store_owners.is_empty() && !registered {
         return Err(
             format!("no channel \"{channel_id}\" (known channels: roster channel ls)").into(),
         );
@@ -292,6 +299,12 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
         }
     }
 
+    // The registry is the channel roster now, so a removal that leaves the
+    // entry behind leaves the channel listed and enumerable — dispatch would
+    // still walk it, and `ls` would still show it.
+    if crate::channel::links::forget(channel_id)? {
+        println!("dropped {channel_id} from the channel registry");
+    }
     if discord::remove_channel_settings(channel_id)? {
         println!("dropped settings for {channel_id} (trust and mode revert to the defaults)");
     }

@@ -656,7 +656,11 @@ pub fn load() -> Result<Loaded, Vec<String>> {
                              listener — one deployment is one bot per platform",
                             connection.name
                         )),
-                        None => listeners.push((String::new(), platform, connection.name.clone())),
+                        None => listeners.push((
+                            connection.name.clone(),
+                            platform,
+                            connection.name.clone(),
+                        )),
                     }
                 }
                 connections.push(connection);

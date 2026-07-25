@@ -570,7 +570,8 @@ const SESSION_IDLE_SECS: u64 = 90;
 /// message). No typing indicator: Socket Mode has none.
 #[allow(clippy::too_many_arguments)]
 async fn route_to_session(
-    worker: &str,
+    // The listener's credential — the run keys on the channel, not on this.
+    _listener: &str,
     channel_id: &str,
     surface_id: &str,
     author_label: String,
@@ -580,9 +581,12 @@ async fn route_to_session(
     bot_token: &str,
 ) {
     let start_context = context.clone();
-    // Key by (worker, LOGICAL channel) so two workers sharing a channel don't
-    // collide and linked same-provider surfaces land in one session; failure
-    // notes go to the SURFACE the person is actually looking at.
+    // The run's identity is the CHANNEL — one channel is one mind, so the
+    // session's store, memory and subject are the room's. `worker` here names
+    // the listener's credential, never the run.
+    let worker = channel_id;
+    // Linked same-provider surfaces land in one session; failure notes go to
+    // the SURFACE the person is actually looking at.
     let key = crate::channel::discord::session_key(worker, channel_id);
     let message = crate::run::boxed::SessionMessage {
         text,

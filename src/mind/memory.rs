@@ -58,15 +58,7 @@ pub fn load_policy(worker: &str) -> MemoryPolicy {
 /// Where a conversation's memory lives: inside that (worker × channel)
 /// store, so a room's record travels with the room and not with the worker
 /// (docs/plans/channel-scoped-memory.md).
-pub fn memory_file(worker: &str, channel_id: &str) -> PathBuf {
-    paths::worker_channel_store_dir(paths::short_worker(worker), channel_id)
-        .join("memory")
-        .join("memory.jsonl")
-}
-
-/// The pre-channel-scoping location, kept readable so a worker's older notes
-/// still recall in rooms that have no migrated file of their own yet.
-pub fn legacy_memory_file(worker: &str) -> PathBuf {
+pub fn memory_file(worker: &str, _channel_id: &str) -> PathBuf {
     paths::worker_store_dir(paths::short_worker(worker))
         .join("memory")
         .join("memory.jsonl")
@@ -89,13 +81,7 @@ pub fn recall_notes(worker: &str, context: &RunContext) -> Vec<Value> {
     let Some(channel_id) = context.channel_id.as_deref() else {
         return Vec::new();
     };
-    let path = memory_file(worker, channel_id);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        // Not migrated yet: fall back to the worker-global file so a room
-        // keeps recalling what it knew before the split.
-        Err(_) => std::fs::read_to_string(legacy_memory_file(worker)).unwrap_or_default(),
-    };
+    let text = std::fs::read_to_string(memory_file(worker, channel_id)).unwrap_or_default();
     active_notes(&text)
 }
 

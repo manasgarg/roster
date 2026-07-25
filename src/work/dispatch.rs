@@ -103,6 +103,14 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                 idle = false;
                 in_flight.insert(task.id.clone());
                 let memory_context = task_memory_context(&task);
+                // The run directory must exist before the context is written,
+                // or `run_dir()` resolves the flat fallback and the record
+                // lands where nothing later reads it. Every subsequent load
+                // then fails closed to `assume_interaction()` — which sounds
+                // safe and is not: that context carries no participant
+                // identifiers, so the push-time participant scan degrades to
+                // mention syntax and stops seeing names at all.
+                let _ = crate::run::runlog::start(&run_id, &task.worker, "task", Some(&task.id));
                 let _ = crate::mind::memory::save_run_context(&run_id, &memory_context);
                 eprintln!(
                     "dispatch {} [{}] run {run_id} — {}",

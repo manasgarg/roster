@@ -924,7 +924,8 @@ const SESSION_IDLE_SECS: u64 = 90;
 /// reads closed, and the next message starts a fresh one).
 #[allow(clippy::too_many_arguments)]
 async fn route_to_session(
-    worker: &str,
+    // The listener's credential — the run keys on the channel, not on this.
+    _listener: &str,
     channel_id: &str,
     surface_id: &str,
     author_label: String,
@@ -934,11 +935,13 @@ async fn route_to_session(
     token: &str,
 ) {
     let start_context = context.clone();
-    // Key sessions by (worker, LOGICAL channel): two workers can share a
-    // channel, and a channel-only key would route one worker's traffic into
-    // the other's box. Linked same-provider surfaces land in one session.
-    // Typing indicators and failure notes go to the SURFACE the person is
-    // actually looking at.
+    // The run's identity is the CHANNEL, not the bot that carried the message
+    // here: one channel is one mind, so the session's store, memory, queue and
+    // subject are the room's. `worker` at this point names the listener's
+    // credential — useful for logging, never for keying a run.
+    let worker = channel_id;
+    // Linked same-provider surfaces land in one session. Typing indicators and
+    // failure notes go to the SURFACE the person is actually looking at.
     let key = session_key(worker, channel_id);
     let message = crate::run::boxed::SessionMessage {
         text,

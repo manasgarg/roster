@@ -981,38 +981,57 @@ async fn provision_box(
     // either alone. One evaluation, three consumers.
     if exposed {
         if let Some(channel) = run_context.channel_id.as_deref() {
-            let channel_dir = crate::paths::channel_dir(channel);
-            if channel_dir.is_dir() {
-                // The store mounts INSIDE this read-only mount, and docker cannot
-                // create a mountpoint through a ro bind — it must pre-exist in
-                // the record dir on the host.
-                std::fs::create_dir_all(channel_dir.join("store"))?;
-                args.extend([
-                    "-v".into(),
-                    format!("{}:{CHANNEL_MOUNT}:ro", channel_dir.display()),
-                ]);
-            }
-            let store = crate::paths::worker_channel_store_dir(short, channel);
-            std::fs::create_dir_all(&store)?;
+            let record = crate::paths::channel_dir(channel);
+            // Composed per run, never bound wholesale. `data/channels/<slug>/`
+            // is the channel's ENTIRE footprint now — gates, tasks, the
+            // canonical knowledge and skills repos, every store snapshot — so
+            // one bind of the parent would hand the box its own pending gate
+            // files and the bare repos behind the curated `mnt/.origins` view.
+            // Only the conversation record belongs in here.
+            let view = run_dir.join("channel");
+            std::fs::create_dir_all(&view)?;
             args.extend([
                 "-v".into(),
-                format!("{}:{CHANNEL_MOUNT}/store", store.display()),
+                format!("{}:{CHANNEL_MOUNT}:ro", view.display()),
             ]);
-            // The room's memory (docs/plans/channel-scoped-memory.md): written
-            // only in the room's own interactive runs. A task the room filed
-            // gets it read-only — it may use what the room knows, and reports
-            // anything new back there, where a later turn can record it. The
-            // nested bind lands after the store bind (docker mounts by depth),
-            // so read-only wins inside a read-write parent.
-            let memory = store.join("memory");
-            std::fs::create_dir_all(&memory)?;
-            if !task_id.is_empty() {
+            for piece in ["messages.jsonl", "purpose.md", "meta.json"] {
+                if record.join(piece).is_file() {
+                    // Docker cannot create a mountpoint through a read-only
+                    // bind, so each one pre-exists in the composed view.
+                    std::fs::write(view.join(piece), b"")?;
+                    args.extend([
+                        "-v".into(),
+                        format!(
+                            "{}:{CHANNEL_MOUNT}/{piece}:ro",
+                            record.join(piece).display()
+                        ),
+                    ]);
+                }
+            }
+            if record.join("files").is_dir() {
+                std::fs::create_dir_all(view.join("files"))?;
                 args.extend([
                     "-v".into(),
-                    format!("{}:{CHANNEL_MOUNT}/store/memory:ro", memory.display()),
+                    format!(
+                        "{}:{CHANNEL_MOUNT}/files:ro",
+                        record.join("files").display()
+                    ),
                 ]);
             }
         }
+    }
+    // The room's memory is writable only in the room's own live session. A
+    // task the room filed may read what it knows and report back there, where
+    // a later turn can record it — but a queued run must not rewrite the
+    // room's account of its people. The nested bind lands after the store
+    // bind (docker mounts by depth), so read-only wins inside a rw parent.
+    if !task_id.is_empty() {
+        let memory = crate::paths::worker_store_dir(short).join("memory");
+        std::fs::create_dir_all(&memory)?;
+        args.extend([
+            "-v".into(),
+            format!("{}:{STORE_MOUNT}/memory:ro", memory.display()),
+        ]);
     }
     // The worker's task partition as a live read view inside self/
     // (docs/work.md): the host rewrites it in place on every mutation;

@@ -13,7 +13,7 @@ $XDG_CONFIG_HOME/roster/       ~/.config/roster — hand-edited (one exception:
   identity.md                   who this deployment is — one file, every     file_update
                                 surface, no per-channel variant             action lets the
   providers.toml                optional overlay on the provider registry    worker CAS-edit
-  connections/<name.toml>       services, host dirs, host repos; `listen`    its own config)
+  connections/<name>.toml       services, host dirs, host repos; `listen`    its own config)
                                 on one binds that platform's bot
   channels/<slug>/channel.toml  optional per-channel spec — narrowing only
 

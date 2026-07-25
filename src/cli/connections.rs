@@ -262,7 +262,7 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
     // The secret. Re-connecting rotates it in place; a credential that a
     // channel listener already consumes keeps its channel-only fields even
     // when this add is for another use (rotation must not break the bot).
-    let channel_bound = !channel_binding_refs(&name).is_empty();
+    let channel_bound = listen_ref(&name).is_some();
     let mut login_provider = registered
         .clone()
         .unwrap_or_else(|| serde_json::json!({ "auth": "api_key" }));
@@ -285,14 +285,11 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
                 name = derived;
             }
         } else if crate::credential::vault::get_credential(&name).is_some() {
-            let bound = channel_binding_refs(&name);
+            let bound = listen_ref(&name);
             let interactive = unsafe { libc::isatty(libc::STDIN_FILENO) } == 1;
-            if !bound.is_empty() && interactive {
-                let listeners: Vec<String> =
-                    bound.iter().map(|(w, p, _)| format!("{w} ({p})")).collect();
+            if let (Some(platform), true) = (bound, interactive) {
                 println!(
-                    "credential \"{name}\" already exists — {} listens with it",
-                    listeners.join(", ")
+                    "credential \"{name}\" already exists — the {platform} listener runs with it"
                 );
                 let answer = crate::credential::connect::ask(
                     "rotate its secret (same bot), or connect a NEW bot under its own name? [rotate/new]: ",
@@ -343,7 +340,7 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
         )?;
     }
     if channel {
-        bind_channel(&service, &name, &workers)?;
+        bind_channel(&service, &name, &hosts, &env)?;
     }
     if model {
         ensure_model_connection(&name, &service, &workers)?;
@@ -552,139 +549,116 @@ fn scaffold_connection(
     Ok(())
 }
 
-/// Channel follow-through: offer the `[channels]` binding and write it
-/// (offer-and-write: a hand-carried snippet is exactly the two-step the
-/// one-noun surface exists to kill). One credential serves one listener.
-fn bind_channel(platform: &str, credential: &str, worker_flags: &[String]) -> Result<(), BErr> {
+/// Channel follow-through: declare the listener on the bot's OWN connection
+/// file. With one identity per deployment there is no "which worker does
+/// this bot serve" left to ask, so the binding has no reason to live on
+/// anything but the credential it uses (docs/plans/one-identity-one-room.md).
+/// Offer-and-write, because a hand-carried snippet is exactly the two-step
+/// the one-noun surface exists to kill.
+fn bind_channel(platform: &str, credential: &str, hosts: &[String], env: &str) -> Result<(), BErr> {
     if platform == "smtp" {
-        println!("smtp is consumed host-side by the email executor — no worker binding needed");
+        println!("smtp is consumed host-side by the email executor — no listener to declare");
         return Ok(());
     }
-    let snippet = format!(
-        "  [channels]\n  {platform} = \"{credential}\"\nthen restart the server (listeners connect at start)"
-    );
-    let known = crate::mind::names();
-    if known.is_empty() {
+    // One deployment is one bot per platform, and config::load() makes an
+    // overlap a hard error. Refuse before writing rather than after: the
+    // credential is already stored, so point at the way out.
+    if let Some(other) = listening_connection(platform, credential) {
         println!(
-            "no workers yet — after `roster worker add <name>`, bind it in the worker's spec:\n{snippet}"
+            "NOT declared: connection \"{other}\" already listens on {platform} — one deployment \
+             is one bot per platform.\nTo replace it, drop `listen` from that file first. A \
+             second persona is a second deployment (its own ROSTER_ROOT), not a second listener."
         );
         return Ok(());
     }
-    let worker = if worker_flags.len() == 1 {
-        worker_flags[0].clone()
-    } else if worker_flags.len() > 1 {
-        println!(
-            "a channel binding takes one worker (one bot cannot serve two listeners) — \
-             bind by hand, with --name for a second credential:\n{snippet}"
-        );
-        return Ok(());
+    let path = crate::paths::connections_dir().join(format!("{credential}.toml"));
+    let hosts: Vec<String> = if hosts.is_empty() {
+        vec![format!("{platform}.com")]
     } else {
-        let answer = crate::credential::connect::ask(&format!(
-            "bind the {platform} listener to which worker? ({}, or Enter to skip): ",
-            known.join(", ")
-        ))?;
-        let answer = answer.trim().to_string();
-        if answer.is_empty() {
-            println!("skipped — bind it later in the worker's spec:\n{snippet}");
-            return Ok(());
-        }
-        answer
+        hosts.to_vec()
     };
-    if !known.contains(&worker) {
-        return Err(format!("no such worker \"{worker}\" (have: {})", known.join(", ")).into());
-    }
-    // Refuse a binding config validation would reject, BEFORE writing it —
-    // one bot cannot serve two listeners, and a broken spec on disk helps
-    // nobody. The credential is already stored, so point at the way out.
-    let taken: Vec<String> = channel_binding_refs(credential)
-        .into_iter()
-        .filter(|(w, _, _)| w != &worker)
-        .map(|(w, _, _)| w)
-        .collect();
-    if !taken.is_empty() {
-        println!(
-            "NOT bound: {} already listens with credential \"{credential}\" — one bot cannot \
-             serve two listeners.\nfor a second bot, connect it under its own name:\n  \
-             roster connection add {platform} --name {platform}-{worker} --worker {worker}",
-            taken.join(", ")
-        );
-        return Ok(());
-    }
-    let spec = crate::paths::workers_dir()
-        .join(&worker)
-        .join("worker.toml");
-    let text = std::fs::read_to_string(&spec)?;
-    match upsert_channel_binding(&text, platform, credential) {
-        Ok(Some(new_text)) => {
-            std::fs::write(&spec, new_text)?;
-            println!(
-                "bound   {platform} = \"{credential}\" in {}",
-                spec.display()
-            );
+    match std::fs::read_to_string(&path).ok() {
+        None => {
+            let hosts_line = hosts
+                .iter()
+                .map(|h| format!("\"{h}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            std::fs::write(
+                &path,
+                format!(
+                    "# The deployment's {platform} bot. `listen = true` starts its listener;\n\
+                     # the credential is this file's name in the vault.\n\
+                     provider = \"{platform}\"\n\
+                     env = \"{env}\"\n\
+                     hosts = [{hosts_line}]\n\
+                     listen = true\n\n\
+                     [grant.org]\n"
+                ),
+            )?;
+            println!("declared {platform} listener in {}", path.display());
         }
-        Ok(None) => println!("kept    \"{worker}\" already binds {platform} = \"{credential}\""),
-        Err(e) => return Err(format!("worker \"{worker}\": {e}").into()),
+        Some(text) => match upsert_listen(&text) {
+            Some(new_text) => {
+                std::fs::write(&path, new_text)?;
+                println!("declared {platform} listener in {}", path.display());
+            }
+            None => println!("kept    {} already declares its listener", path.display()),
+        },
     }
+    println!("restart a running server to bring the listener up");
     Ok(())
 }
 
-/// Set `platform = "credential"` in a worker.toml's `[channels]` table,
-/// textually, preserving the admin's comments and layout. `Ok(None)` = the
-/// exact binding is already there; `Err` = a conflicting binding (edits to a
-/// human-owned file are the human's).
-fn upsert_channel_binding(
-    text: &str,
-    platform: &str,
-    credential: &str,
-) -> Result<Option<String>, String> {
-    let parsed: toml::Value =
-        toml::from_str(text).map_err(|e| format!("worker.toml is invalid: {e}"))?;
-    if let Some(current) = parsed
-        .get("channels")
-        .and_then(|c| c.get(platform))
-        .and_then(|v| v.as_str())
-    {
-        if current == credential {
-            return Ok(None);
-        }
-        return Err(format!(
-            "already binds {platform} = \"{current}\" — edit worker.toml to change it"
-        ));
+/// Add `listen = true` to a connection file, textually, preserving the
+/// admin's comments and layout. `None` = it already declares a listener.
+/// The key is top-level, so it must land before the first `[table]` header.
+fn upsert_listen(text: &str) -> Option<String> {
+    let parsed: toml::Value = toml::from_str(text).ok()?;
+    if parsed.get("listen").is_some() {
+        return None;
     }
-    let line = format!("{platform} = \"{credential}\"");
     let mut out = String::new();
     let mut inserted = false;
     for l in text.lines() {
-        out.push_str(l);
-        out.push('\n');
-        if inserted {
-            continue;
-        }
-        let t = l.trim();
-        let is_header = t == "[channels]"
-            || t.strip_prefix("[channels]")
-                .is_some_and(|rest| rest.trim_start().starts_with('#'));
-        if is_header {
-            out.push_str(&line);
-            out.push('\n');
+        if !inserted && l.trim_start().starts_with('[') {
+            out.push_str("listen = true\n\n");
             inserted = true;
         }
-    }
-    if !inserted {
-        if parsed.get("channels").is_some() {
-            // e.g. an inline `channels = { … }` table — not ours to rewrite.
-            return Err(format!(
-                "has a [channels] table this tool cannot edit — add {line} by hand"
-            ));
-        }
-        if !out.is_empty() && !out.ends_with("\n\n") {
-            out.push('\n');
-        }
-        out.push_str("[channels]\n");
-        out.push_str(&line);
+        out.push_str(l);
         out.push('\n');
     }
-    Ok(Some(out))
+    if !inserted {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("listen = true\n");
+    }
+    Some(out)
+}
+
+/// The connection that already declares a listener on this platform, if any
+/// other than `except`. One deployment is one bot per platform.
+fn listening_connection(platform: &str, except: &str) -> Option<String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(crate::paths::connections_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("toml"))
+        .collect();
+    files.sort();
+    files.into_iter().find_map(|path| {
+        let name = path.file_stem()?.to_string_lossy().into_owned();
+        if name == except {
+            return None;
+        }
+        let v = read_toml(&path)?;
+        let declares = v
+            .get("listen")
+            .is_some_and(|l| l.as_bool().unwrap_or(true) || l.as_table().is_some());
+        (declares && v.get("provider").and_then(|p| p.as_str()) == Some(platform)).then_some(name)
+    })
 }
 
 /// A model connection IS a grant by default: scaffold the connection file
@@ -980,7 +954,7 @@ fn grants_summary(
 
 /// `roster connection ls` — every connection, its use(s), and its state.
 /// Uses are derived from what references the secret: a connection file
-/// (capability), a `[channels]` binding (channel), a grant's inject (model).
+/// (capability), a `listen` declaration (channel), a grant's inject (model).
 /// A secret nothing references is `unbound`, not an error.
 pub fn ls(json: bool) -> Result<(), BErr> {
     let c = crate::config::snapshot().map_err(|e| format!("config invalid:\n{e}"))?;
@@ -1561,8 +1535,8 @@ pub fn grant(
                             .to_string()
                     } else {
                         format!(
-                            "a worker talks through it via its [channels] binding: \
-                             roster connection add {name} --worker <w>"
+                            "the deployment talks through it via its listener: \
+                             roster connection add {name} --channel"
                         )
                     };
                     return Err(format!(
@@ -1701,15 +1675,16 @@ pub fn revoke(name: &str, worker: Option<String>, org: bool) -> Result<(), BErr>
     }
     println!("revoked [grant.{who}] in {}", path.display());
 
-    // The worker's listener binding dies with its edge.
-    if who != "org" {
-        let spec = crate::paths::workers_dir().join(&who).join("worker.toml");
-        if let Ok(text) = std::fs::read_to_string(&spec) {
-            if let Some((new_text, platform)) = remove_channel_binding(&text, name) {
-                std::fs::write(&spec, new_text)?;
-                println!("unbound {platform} = \"{name}\" in {}", spec.display());
-            }
-        }
+    // The listener is NOT scoped to a grant edge — it belongs to the
+    // deployment and consumes the credential host-side, so revoking an edge
+    // leaves it running. Say so, rather than silently unbinding a bot that
+    // this command was never asked to touch.
+    if let Some(platform) = listen_ref(name) {
+        println!(
+            "note: the {platform} listener still runs with \"{name}\" — the bot is the \
+             deployment's, not this edge's. To stop it, drop `listen` from {}",
+            path.display()
+        );
     }
 
     let remaining: Vec<String> = toml::from_str::<toml::Value>(&out)
@@ -1730,44 +1705,11 @@ pub fn revoke(name: &str, worker: Option<String>, org: bool) -> Result<(), BErr>
     Ok(())
 }
 
-/// Drop a `<platform> = "<credential>"` line from a worker.toml `[channels]`
-/// table. Returns the new text and the platform unbound, or None when the
-/// credential isn't bound there.
-fn remove_channel_binding(text: &str, credential: &str) -> Option<(String, String)> {
-    let parsed: toml::Value = toml::from_str(text).ok()?;
-    let channels = parsed.get("channels")?.as_table()?;
-    let platform = channels
-        .iter()
-        .find(|(_, v)| v.as_str() == Some(credential))
-        .map(|(k, _)| k.clone())?;
-    let needle = platform.to_string();
-    let mut removed = false;
-    let out: String = text
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            let hit = !removed
-                && t.strip_prefix(needle.as_str())
-                    .is_some_and(|r| r.trim_start().starts_with('='))
-                && l.contains(credential);
-            if hit {
-                removed = true;
-            }
-            !hit
-        })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    if !removed || toml::from_str::<toml::Value>(&out).is_err() {
-        return None;
-    }
-    Some((out, platform))
-}
-
 // ── removal ──────────────────────────────────────────────────────────────────
 
 /// `roster connection rm <name>` — delete the secret, then offer to delete the
 /// connection file `add` scaffolded. References inside org.toml and
-/// worker.toml stay report-only: those are the admin's files, rm never edits
+/// channel specs stay report-only: those are the admin's files, rm never edits
 /// them.
 pub fn rm(name: &str) -> Result<(), BErr> {
     let secret = crate::credential::vault::vault_dir().join(format!("{name}.json"));
@@ -1826,10 +1768,10 @@ fn references(name: &str) -> Vec<String> {
             conn.display()
         ));
     }
-    for (worker, platform, path) in channel_binding_refs(name) {
+    if let Some(platform) = listen_ref(name) {
         out.push(format!(
-            "worker \"{worker}\" binds it as its {platform} channel ({})",
-            path.display()
+            "the {platform} listener runs with it — drop `listen` from {} to stop it",
+            conn.display()
         ));
     }
     let scan_grants = |v: &toml::Value, source: &str, out: &mut Vec<String>| {
@@ -1854,19 +1796,15 @@ fn references(name: &str) -> Vec<String> {
     if let Some(org) = read_toml(&crate::paths::org_file()) {
         scan_grants(&org, "org.toml", &mut out);
     }
-    for worker in crate::mind::names() {
-        let spec = crate::paths::workers_dir()
-            .join(&worker)
-            .join("worker.toml");
+    for channel in crate::mind::names() {
+        let spec = crate::paths::channel_spec_file(&channel);
         if let Some(w) = read_toml(&spec) {
-            scan_grants(&w, &format!("workers/{worker}/worker.toml"), &mut out);
+            scan_grants(&w, &format!("channels/{channel}/channel.toml"), &mut out);
         }
     }
     out
 }
 
-/// (worker, platform, worker.toml path) for every `[channels]` binding that
-/// names this credential.
 /// The authenticated bot's own name, slugged for use in a connection name —
 /// discord asks `users/@me`, slack asks `auth.test`. None for services with
 /// no identity probe, or when the probe fails (an offline add still works).
@@ -1903,23 +1841,17 @@ fn slug(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn channel_binding_refs(name: &str) -> Vec<(String, String, PathBuf)> {
-    let mut out = Vec::new();
-    for worker in crate::mind::names() {
-        let spec = crate::paths::workers_dir()
-            .join(&worker)
-            .join("worker.toml");
-        let Some(w) = read_toml(&spec) else { continue };
-        let Some(channels) = w.get("channels").and_then(|c| c.as_table()) else {
-            continue;
-        };
-        for (platform, v) in channels {
-            if v.as_str() == Some(name) {
-                out.push((worker.clone(), platform.clone(), spec.clone()));
-            }
-        }
-    }
-    out
+/// The platform this credential listens on, if it declares a listener. At
+/// most one: the declaration lives on the credential's own connection file.
+fn listen_ref(name: &str) -> Option<String> {
+    let path = crate::paths::connections_dir().join(format!("{name}.toml"));
+    let v = read_toml(&path)?;
+    let declares = v
+        .get("listen")
+        .is_some_and(|l| l.as_bool().unwrap_or(true) || l.as_table().is_some());
+    declares
+        .then(|| v.get("provider").and_then(|p| p.as_str()).map(String::from))
+        .flatten()
 }
 
 fn read_toml(path: &std::path::Path) -> Option<toml::Value> {
@@ -1933,12 +1865,12 @@ fn print_catalog(registry: &serde_json::Map<String, Value>) -> Result<(), BErr> 
     let mut groups: [(&str, &str, Vec<String>); 3] = [
         (
             "capability",
-            "Capabilities — a worker's box may act on the service",
+            "Capabilities — a channel's box may act on the service",
             vec![],
         ),
         (
             "channel",
-            "Channels — the worker talks there (bound in worker.toml)",
+            "Channels — the deployment talks there (listener on the connection)",
             vec![],
         ),
         (
@@ -2199,57 +2131,28 @@ mod tests {
         assert!(remove_grant_edge(&out, "kdemo").is_err());
     }
 
+    /// The listener declaration is a top-level key, so it must land BEFORE
+    /// the first table header — inside one it would bind to that table and
+    /// mean nothing.
     #[test]
-    fn channel_binding_removal_is_surgical() {
-        let text = "name = \"dobby\"\n\n[channels]\ndiscord = \"discord\"\nslack = \"slack\"\n\n\
-                    [[budget.limit]]\ncurrency = \"model_calls\"\nwindow = \"day\"\nmax = 5000\n";
-        let (out, platform) = remove_channel_binding(text, "discord").unwrap();
-        assert_eq!(platform, "discord");
-        assert!(!out.contains("discord"));
-        assert!(out.contains("slack = \"slack\""));
-        assert!(out.contains("[[budget.limit]]"));
-        assert!(remove_channel_binding(text, "nope").is_none());
-    }
-
-    #[test]
-    fn binding_inserts_under_an_existing_channels_table() {
-        let text = "name = \"dobby\"\n\n[channels]\ndiscord = \"discord\"\n";
-        let out = upsert_channel_binding(text, "slack", "slack")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            out,
-            "name = \"dobby\"\n\n[channels]\nslack = \"slack\"\ndiscord = \"discord\"\n"
-        );
-    }
-
-    #[test]
-    fn binding_appends_the_table_when_absent() {
-        let text = "name = \"dobby\"\nheartbeat = \"30m\"\n";
-        let out = upsert_channel_binding(text, "discord", "disc-dobby")
-            .unwrap()
-            .unwrap();
-        assert!(out.ends_with("[channels]\ndiscord = \"disc-dobby\"\n"));
-        assert!(toml::from_str::<toml::Value>(&out).is_ok());
-    }
-
-    #[test]
-    fn binding_is_idempotent_and_refuses_conflicts() {
-        let text = "[channels]\ndiscord = \"discord\"\n";
-        assert!(upsert_channel_binding(text, "discord", "discord")
-            .unwrap()
-            .is_none());
-        let err = upsert_channel_binding(text, "discord", "other").unwrap_err();
-        assert!(err.contains("already binds"));
-    }
-
-    #[test]
-    fn binding_never_lands_in_a_later_table() {
-        // The insert goes under [channels], not into a table that follows it.
-        let text = "[channels]\n\n[memory]\nrecall = 4\n";
-        let out = upsert_channel_binding(text, "slack", "s").unwrap().unwrap();
+    fn listen_lands_at_the_top_level_and_is_idempotent() {
+        let text = "# a comment\nprovider = \"discord\"\nenv = \"DISCORD_TOKEN\"\n\n[grant.org]\n";
+        let out = upsert_listen(text).unwrap();
         let parsed: toml::Value = toml::from_str(&out).unwrap();
-        assert_eq!(parsed["channels"]["slack"].as_str(), Some("s"), "{out}");
-        assert!(parsed["memory"].get("slack").is_none());
+        assert_eq!(parsed["listen"].as_bool(), Some(true), "{out}");
+        assert!(parsed["grant"]["org"].get("listen").is_none());
+        assert!(out.contains("# a comment"), "comments survive");
+
+        assert!(
+            upsert_listen(&out).is_none(),
+            "a file that already listens is left alone"
+        );
+
+        // No tables at all: append.
+        let bare = upsert_listen("provider = \"slack\"\n").unwrap();
+        assert_eq!(
+            toml::from_str::<toml::Value>(&bare).unwrap()["listen"].as_bool(),
+            Some(true)
+        );
     }
 }

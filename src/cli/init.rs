@@ -46,19 +46,17 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 /// (docs/plans/one-identity-one-room.md). Every channel speaks as this.
 const STARTER_IDENTITY: &str = r#"# elf
 
-Your name is elf. You're a worker — a colleague made of software, not a human.
-That's all that's fixed about you. The rest of who you are takes shape through
-the work you do and the people you do it with.
+Your name is elf. You're a colleague made of software, not a human. That's all
+that's fixed about you. The rest of who you are takes shape through the work you
+do and the people you do it with.
 "#;
 
-fn dirs() -> [(&'static str, std::path::PathBuf); 11] {
+fn dirs() -> [(&'static str, std::path::PathBuf); 9] {
     [
         ("config", paths::config_root()),
-        ("config/workers", paths::workers_dir()),
         ("config/channels", paths::channels_config_dir()),
         ("data", paths::data_root()),
         ("data/vault", paths::vault_dir()),
-        ("data/workers", paths::workers_data_dir()),
         ("data/channels", paths::channels_dir()),
         ("state", paths::state_root()),
         ("state/runs", paths::runs_dir()),

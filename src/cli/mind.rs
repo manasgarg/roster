@@ -150,12 +150,7 @@ fn authoritative(bad_config: bool) -> Result<(), BErr> {
     Ok(())
 }
 
-pub fn restore(
-    name: &str,
-    from: Option<&str>,
-    channel: Option<&str>,
-    list: bool,
-) -> Result<(), BErr> {
+pub fn restore(name: &str, from: Option<&str>, list: bool) -> Result<(), BErr> {
     crate::mind::require_worker(name)?;
     if list {
         let snaps = crate::mind::store::list_snapshots(name);
@@ -168,11 +163,8 @@ pub fn restore(
         }
         return Ok(());
     }
-    let (src, undo) = crate::mind::store::restore(name, from, channel)?;
-    let dest = match channel {
-        Some(c) => crate::paths::worker_channel_store_dir(name, c),
-        None => crate::paths::worker_store_dir(name),
-    };
+    let (src, undo) = crate::mind::store::restore(name, from)?;
+    let dest = crate::paths::worker_store_dir(name);
     println!("restored {} from {}", dest.display(), src.display());
     match undo {
         Some(u) => println!(

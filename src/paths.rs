@@ -116,11 +116,7 @@ pub fn ca_dir() -> PathBuf {
     data_root().join("ca")
 }
 
-// ── data: per-worker footprint (one subtree = one worker; D11 export) ────────
-
-pub fn workers_data_dir() -> PathBuf {
-    data_root().join("workers")
-}
+// ── data: per-channel footprint (one subtree = one mind; D11 export) ─────────
 
 /// One channel's whole footprint. The parameter is a channel slug now — the
 /// worker entity is gone and the channel took its slot
@@ -181,18 +177,6 @@ pub fn worker_store_dir(worker: &str) -> PathBuf {
 /// not disk loss — see docs/plans/worker-environment.md).
 pub fn worker_store_snapshots_dir(worker: &str) -> PathBuf {
     worker_data_dir(worker).join("store-snapshots")
-}
-
-/// The worker's per-channel durable spaces, keyed (worker × logical
-/// channel): conversation-scoped material, mounted rw at
-/// `$HOME/channel/store` in runs serving that channel. Worker-keyed on
-/// disk — two workers serving one channel never share a filesystem.
-pub fn worker_channel_stores_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("channel-stores")
-}
-
-pub fn worker_channel_store_dir(worker: &str, channel_id: &str) -> PathBuf {
-    worker_channel_stores_dir(worker).join(channel_id)
 }
 
 pub fn worker_knowledge_dir(worker: &str) -> PathBuf {

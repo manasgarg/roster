@@ -262,14 +262,10 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
 
     let record = paths::channel_dir(channel_id);
     let configured = discord::channel_settings_all().contains_key(channel_id);
-    let store_owners: Vec<String> = crate::mind::names()
-        .into_iter()
-        .filter(|w| paths::worker_channel_store_dir(w, channel_id).is_dir())
-        .collect();
     let registered = crate::channel::links::registered()
         .iter()
         .any(|c| c == channel_id);
-    if !record.is_dir() && !configured && store_owners.is_empty() && !registered {
+    if !record.is_dir() && !configured && !registered {
         return Err(
             format!("no channel \"{channel_id}\" (known channels: roster channel ls)").into(),
         );
@@ -344,18 +340,16 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
     if discord::remove_channel_settings(channel_id)? {
         println!("dropped settings for {channel_id} (trust and mode revert to the defaults)");
     }
+    // One rename takes the whole mind: the record dir IS the channel's
+    // footprint now — history, files, store, snapshots, tasks, journal,
+    // gates, knowledge and skills. Archiving anything from inside it
+    // afterwards would be reaching into a directory that has already moved.
     if record.is_dir() {
         std::fs::create_dir_all(&trash)?;
         std::fs::rename(&record, trash.join("record"))?;
         println!("archived record → {}", trash.join("record").display());
     }
-    for worker in &store_owners {
-        std::fs::create_dir_all(&trash)?;
-        let dest = trash.join(format!("store-{worker}"));
-        std::fs::rename(paths::worker_channel_store_dir(worker, channel_id), &dest)?;
-        println!("archived {worker}'s channel store → {}", dest.display());
-    }
-    println!("restore: move the directories back; delete for good: remove the trash entry");
+    println!("restore: move the directory back; delete for good: remove the trash entry");
     println!(
         "note: if a listener still shares this conversation, the channel reappears \
          (with default settings) on its next message"

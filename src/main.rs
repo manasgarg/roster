@@ -791,7 +791,7 @@ async fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::err
             channel_id,
             from,
             list,
-        }) => cli::mind::restore(&channel_id, from.as_deref(), None, list),
+        }) => cli::mind::restore(&channel_id, from.as_deref(), list),
         Some(ChannelCmd::Rm { channel_id, yes }) => cli::channel::rm(&channel_id, yes),
     }
 }

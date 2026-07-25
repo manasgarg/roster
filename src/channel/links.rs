@@ -220,6 +220,52 @@ fn merge_surface_material(name: &str, sid: &str) {
     }
 }
 
+/// Would this slug collide with something that already exists? Checks the
+/// registry and the record directories alike: a slug and a native id share
+/// one namespace under `data/channels/`, which is exactly the collision
+/// this whole mechanism exists to make impossible.
+fn slug_taken(slug: &str) -> bool {
+    load().channels.contains_key(slug) || crate::paths::channel_dir(slug).exists()
+}
+
+/// Give a surface a stable slug and move its record to match.
+///
+/// Idempotent: a surface the registry already names keeps the slug it has,
+/// because a slug is minted once and never re-derived (see
+/// [`crate::channel::slug`]). Returns the slug either way.
+///
+/// Moving the record is part of the act, not a follow-up — the registry and
+/// `data/channels/` must agree, and a move that lands separately is a window
+/// where they don't. Only *conversation* material travels (history, files,
+/// purpose); the surface keeps its own bookkeeping — meta and replay
+/// cursors are built from platform-native ids and belong to the surface, not
+/// to the conversation. That is the same split linking already makes.
+///
+/// Callers arrive with `roster channel add` and the home-room migration; the
+/// registry lands first so nothing has to mint slugs two different ways.
+#[allow(dead_code)]
+pub fn adopt(surface_id: &str) -> Result<String, String> {
+    if let Some(existing) = in_registry(surface_id) {
+        return Ok(existing);
+    }
+    if !safe_component(surface_id) {
+        return Err(format!("\"{surface_id}\" is not a safe surface id"));
+    }
+    let meta = crate::channel::discord::channel_meta(surface_id);
+    let base = crate::channel::slug::derive(surface_id, meta.as_ref());
+    // The surface's own record is not a collision with itself.
+    let slug = crate::channel::slug::disambiguate(&base, |s| s != surface_id && slug_taken(s));
+
+    let mut reg = load();
+    reg.channels
+        .entry(slug.clone())
+        .or_default()
+        .push(surface_id.to_string());
+    save(&reg)?;
+    merge_surface_material(&slug, surface_id);
+    Ok(slug)
+}
+
 /// Remove a surface from its linked channel. The channel (and its history
 /// and store) stays with the remaining members — nothing is un-shared; the
 /// departing surface starts over as a fresh singleton. A group left with
@@ -245,6 +291,79 @@ pub fn unlink(surface_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adopt_mints_once_and_moves_only_conversation_material() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        crate::channel::discord::write_channel_meta(
+            "1451",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "general", "class": "public"
+            }),
+        );
+        crate::channel::discord::persist_message(
+            "1451",
+            &serde_json::json!({ "ts": "2026-07-01T10:00:00Z", "content": "hello" }),
+        );
+
+        let slug = adopt("1451").unwrap();
+        assert_eq!(slug, "discord-rototo-general");
+        assert_eq!(logical_of("1451"), "discord-rototo-general");
+
+        // Conversation material moved to the slug; surface bookkeeping did
+        // not — meta is built from a native id and stays with the surface.
+        let history = crate::paths::channel_dir(&slug).join("messages.jsonl");
+        assert!(std::fs::read_to_string(&history).unwrap().contains("hello"));
+        assert!(crate::paths::channel_meta_file("1451").is_file());
+        assert!(!crate::paths::channel_meta_file(&slug).exists());
+
+        // A renamed room keeps its slug: adopt is idempotent, and re-deriving
+        // would orphan everything keyed by the old one.
+        crate::channel::discord::write_channel_meta(
+            "1451",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "ops", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1451").unwrap(), "discord-rototo-general");
+
+        // A genuine twin in another server does not collide...
+        crate::channel::discord::write_channel_meta(
+            "1452",
+            &serde_json::json!({
+                "platform": "discord", "server": "acme", "name": "general", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1452").unwrap(), "discord-acme-general");
+
+        // ...but a true duplicate gets a suffix rather than sharing a mind.
+        crate::channel::discord::write_channel_meta(
+            "1453",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "general", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1453").unwrap(), "discord-rototo-general-2");
+        assert_eq!(logical_of("1453"), "discord-rototo-general-2");
+
+        // Messages arriving on the surface after adoption land in the
+        // channel's file, not back under the native id.
+        crate::channel::discord::persist_message(
+            "1451",
+            &serde_json::json!({ "ts": "2026-07-01T11:00:00Z", "content": "after" }),
+        );
+        assert_eq!(
+            std::fs::read_to_string(&history).unwrap().lines().count(),
+            2
+        );
+
+        std::env::remove_var("ROSTER_ROOT");
+    }
 
     #[test]
     fn link_resolve_unlink_lifecycle() {

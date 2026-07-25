@@ -7,3 +7,4 @@ pub mod listen;
 pub mod relay;
 pub mod slack;
 pub mod slash;
+pub mod slug;

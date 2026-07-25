@@ -700,6 +700,7 @@ pub fn load() -> Result<Loaded, Vec<String>> {
 type CompiledConnection = (Connection, Vec<Value>, Vec<Expose>, Option<String>);
 
 /// Pure over the injected lookups, so it is unit-testable.
+#[allow(clippy::too_many_arguments)]
 fn compile_connection(
     name: &str,
     v: &toml::Value,
@@ -1049,7 +1050,7 @@ fn parse_edge_scope(
         } else {
             dim.clone()
         };
-        if !dims.iter().any(|d| *d == dim) {
+        if !dims.contains(&dim) {
             let declared = if dims.is_empty() {
                 "it declares none".to_string()
             } else {
@@ -1527,6 +1528,72 @@ fn merge_json(base: &mut Value, overlay: Value) {
         }
         (base, overlay) => *base = overlay,
     }
+}
+
+/// Validate a *candidate* `workers/<name>/worker.toml` before it is written
+/// (docs/plans/persistence-architecture.md: nothing invalid ever lands).
+/// Covers every check that depends only on this document — parse, declared
+/// name, the policy blocks, retired keys, heartbeat, expose shapes. Checks
+/// that span files (one listener per credential) stay with the whole-config
+/// pass, which the caller keeps as a backstop.
+pub fn validate_worker_spec(name: &str, text: &str) -> Vec<String> {
+    let mut errors: Vec<String> = Vec::new();
+    let w: toml::Value = match toml::from_str(text) {
+        Ok(v) => v,
+        Err(e) => return vec![format!("{name}/worker.toml does not parse: {e}")],
+    };
+    let declared = w.get("name").and_then(|v| v.as_str());
+    if declared != Some(name) {
+        errors.push(format!(
+            "name {declared:?} must match the worker folder \"{name}\""
+        ));
+    }
+    // The org file supplies the defaults each worker block overlays.
+    let org =
+        read_toml(&paths::org_file()).unwrap_or_else(|_| toml::Value::Table(Default::default()));
+    let default_context = context_policy(org.get("context"), None).unwrap_or_default();
+    let default_memory = memory_policy(org.get("memory"), None).unwrap_or_default();
+    let default_storage = storage_policy(&org, None).unwrap_or_default();
+    if let Err(e) = context_policy(w.get("context"), Some(&default_context)) {
+        errors.push(format!("[context]: {e}"));
+    }
+    if let Err(e) = memory_policy(w.get("memory"), Some(&default_memory)) {
+        errors.push(format!("[memory]: {e}"));
+    }
+    match storage_policy(&w, Some(&default_storage)) {
+        Ok(storage) => {
+            if let Err(e) =
+                crate::worker::storage::validate_worker_overlay(&default_storage, &storage)
+            {
+                errors.push(format!("[knowledge]: {e}"));
+            }
+        }
+        Err(e) => errors.push(format!("[knowledge]: {e}")),
+    }
+    warn_rule_shape(&w, name, &mut errors);
+    if w.get("trigger").is_some() {
+        errors.push(
+            "[[trigger]] has retired — set heartbeat = \"30m\" and move cadences into recurring tasks"
+                .into(),
+        );
+    }
+    match w.get("heartbeat") {
+        None => {}
+        Some(v) => match v.as_str() {
+            None => errors.push(format!(
+                "heartbeat must be a string like \"30m\" or \"off\", not {v}"
+            )),
+            Some(s) if s != "off" && crate::work::tms::parse_interval(s).is_none() => errors.push(
+                format!("heartbeat must be an interval (\"every 30m\") or \"off\", not \"{s}\""),
+            ),
+            Some(_) => {}
+        },
+    }
+    let mut exposes = Vec::new();
+    for e in array(&w, "expose") {
+        parse_expose(e, &format!("org/{name}"), name, &mut exposes, &mut errors);
+    }
+    errors
 }
 
 fn read_toml(path: &std::path::Path) -> Result<toml::Value, BErr> {

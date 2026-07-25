@@ -55,15 +55,41 @@ pub fn load_policy(worker: &str) -> MemoryPolicy {
         .unwrap_or(compiled.default)
 }
 
-/// The worker's active memory notes, rank order: pinned first, then newest.
-/// Reads `store/memory/memory.jsonl` fresh on every call — a note written
-/// mid-session is eligible next turn. The file is the worker's own (its runs
-/// append and edit it directly); the host only reads.
-pub fn recall_notes(worker: &str) -> Vec<Value> {
-    let path = paths::worker_store_dir(paths::short_worker(worker))
+/// Where a conversation's memory lives: inside that (worker × channel)
+/// store, so a room's record travels with the room and not with the worker
+/// (docs/plans/channel-scoped-memory.md).
+pub fn memory_file(worker: &str, channel_id: &str) -> PathBuf {
+    paths::worker_channel_store_dir(paths::short_worker(worker), channel_id)
         .join("memory")
-        .join("memory.jsonl");
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+        .join("memory.jsonl")
+}
+
+/// The pre-channel-scoping location, kept readable so a worker's older notes
+/// still recall in rooms that have no migrated file of their own yet.
+pub fn legacy_memory_file(worker: &str) -> PathBuf {
+    paths::worker_store_dir(paths::short_worker(worker))
+        .join("memory")
+        .join("memory.jsonl")
+}
+
+/// A conversation's active memory notes, rank order: pinned first, then
+/// newest. Reads the channel's own memory.jsonl fresh on every call — a note
+/// written mid-session is eligible next turn. The file is the worker's to
+/// write in that room's interactive runs; the host only reads.
+///
+/// A run with no channel has no memory: heartbeats and self-filed tasks
+/// serve no room, so there is no room's record to recall.
+pub fn recall_notes(worker: &str, channel_id: Option<&str>) -> Vec<Value> {
+    let Some(channel_id) = channel_id else {
+        return Vec::new();
+    };
+    let path = memory_file(worker, channel_id);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        // Not migrated yet: fall back to the worker-global file so a room
+        // keeps recalling what it knew before the split.
+        Err(_) => std::fs::read_to_string(legacy_memory_file(worker)).unwrap_or_default(),
+    };
     active_notes(&text)
 }
 

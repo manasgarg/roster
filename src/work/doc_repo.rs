@@ -1,5 +1,10 @@
-//! Git history for a worker's task partition — the first cas-over-git
-//! surface (docs/plans/persistence-architecture.md, GOVERNED).
+//! Git history for a worker's governed *document* surfaces — the cas side
+//! of the engine (docs/plans/persistence-architecture.md, GOVERNED).
+//!
+//! One bare repo per (worker, surface), each versioning a single document:
+//! the task partition and the worker's config today. Adding a surface is a
+//! `Surface` constant, not new machinery — the first step of collapsing the
+//! per-surface implementations into one engine.
 //!
 //! Stage A: the partition file stays the live document and every existing
 //! write path is unchanged; each committed state is *also* recorded as a
@@ -24,12 +29,31 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The single file this surface versions, as it appears in the tree.
-const DOCUMENT: &str = "schedule.json";
+/// A governed document surface: where its canonical lives under the
+/// worker's data dir, and the name the document carries in the tree.
+#[derive(Clone, Copy)]
+pub struct Surface {
+    pub dir: &'static str,
+    pub file: &'static str,
+}
 
-pub fn repo_path(worker: &str) -> PathBuf {
+/// The task partition (work/tms.rs) — written by the worker's set_tasks and
+/// file_task AND by the host's lifecycle passes.
+pub const SCHEDULE: Surface = Surface {
+    dir: "schedule",
+    file: "schedule.json",
+};
+
+/// The worker's own config (`workers/<name>/worker.toml`), edited through
+/// the file_update action.
+pub const CONFIG: Surface = Surface {
+    dir: "config",
+    file: "worker.toml",
+};
+
+pub fn repo_path(worker: &str, surface: Surface) -> PathBuf {
     paths::worker_data_dir(worker)
-        .join("schedule")
+        .join(surface.dir)
         .join("repo.git")
 }
 
@@ -39,13 +63,14 @@ pub fn repo_path(worker: &str) -> PathBuf {
 /// that revision, never state.
 pub fn commit(
     worker: &str,
+    surface: Surface,
     text: &str,
     reason: &str,
     run_id: Option<&str>,
 ) -> Result<String, String> {
-    let repo = ensure_repo(worker)?;
+    let repo = ensure_repo(worker, surface)?;
     let blob = hash_object(&repo, text)?;
-    let tree = mktree(&repo, &blob)?;
+    let tree = mktree(&repo, &blob, surface.file)?;
     let parent = head(&repo);
     // An unchanged tree is not a revision — lifecycle passes that touch
     // nothing shouldn't pad the history.
@@ -65,17 +90,17 @@ pub fn commit(
 
 /// The current head of `main`, if the repo exists and has one. This is the
 /// commit id that a later stage promotes into the cas precondition.
-pub fn head_commit(worker: &str) -> Option<String> {
-    let repo = repo_path(worker);
+pub fn head_commit(worker: &str, surface: Surface) -> Option<String> {
+    let repo = repo_path(worker, surface);
     repo.is_dir().then(|| head(&repo)).flatten()
 }
 
 /// The schedule as of a commit — point-in-time recovery, and how an
 /// operator answers "what did the plan look like before that run".
-pub fn read_at(worker: &str, commit: &str) -> Result<String, String> {
-    let repo = repo_path(worker);
+pub fn read_at(worker: &str, surface: Surface, commit: &str) -> Result<String, String> {
+    let repo = repo_path(worker, surface);
     if !repo.is_dir() {
-        return Err(format!("no schedule history for {worker}"));
+        return Err(format!("no {} history for {worker}", surface.dir));
     }
     if !commit
         .bytes()
@@ -83,11 +108,11 @@ pub fn read_at(worker: &str, commit: &str) -> Result<String, String> {
     {
         return Err(format!("not a commit id: {commit}"));
     }
-    git(&repo, &["show", &format!("{commit}:{DOCUMENT}")])
+    git(&repo, &["show", &format!("{commit}:{}", surface.file)])
 }
 
-fn ensure_repo(worker: &str) -> Result<PathBuf, String> {
-    let repo = repo_path(worker);
+fn ensure_repo(worker: &str, surface: Surface) -> Result<PathBuf, String> {
+    let repo = repo_path(worker, surface);
     if repo.join("refs").is_dir() || repo.join("HEAD").is_file() {
         return Ok(repo);
     }
@@ -135,7 +160,7 @@ fn hash_object(repo: &Path, text: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn mktree(repo: &Path, blob: &str) -> Result<String, String> {
+fn mktree(repo: &Path, blob: &str, file: &str) -> Result<String, String> {
     let mut child = Command::new("git")
         .arg(format!("--git-dir={}", repo.display()))
         .arg("mktree")
@@ -148,7 +173,7 @@ fn mktree(repo: &Path, blob: &str) -> Result<String, String> {
         .stdin
         .as_mut()
         .ok_or("no stdin for git mktree")?
-        .write_all(format!("100644 blob {blob}\t{DOCUMENT}\n").as_bytes())
+        .write_all(format!("100644 blob {blob}\t{file}\n").as_bytes())
         .map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -258,23 +283,58 @@ mod tests {
     #[test]
     fn commits_build_history_and_skip_no_ops() {
         with_root(|| {
-            let first = commit("dobby", "{\"version\":1}\n", "file_task", Some("run-1")).unwrap();
-            let second = commit("dobby", "{\"version\":2}\n", "set_tasks", Some("run-2")).unwrap();
+            let first = commit(
+                "dobby",
+                SCHEDULE,
+                "{\"version\":1}\n",
+                "file_task",
+                Some("run-1"),
+            )
+            .unwrap();
+            let second = commit(
+                "dobby",
+                SCHEDULE,
+                "{\"version\":2}\n",
+                "set_tasks",
+                Some("run-2"),
+            )
+            .unwrap();
             assert_ne!(first, second);
-            assert_eq!(head_commit("dobby").as_deref(), Some(second.as_str()));
+            assert_eq!(
+                head_commit("dobby", SCHEDULE).as_deref(),
+                Some(second.as_str())
+            );
 
             // Same content again: no new revision, head unmoved.
-            let repeat = commit("dobby", "{\"version\":2}\n", "claim", Some("run-3")).unwrap();
+            let repeat = commit(
+                "dobby",
+                SCHEDULE,
+                "{\"version\":2}\n",
+                "claim",
+                Some("run-3"),
+            )
+            .unwrap();
             assert_eq!(repeat, second);
 
             // Point-in-time recovery reads the earlier state back.
-            assert_eq!(read_at("dobby", &first).unwrap(), "{\"version\":1}");
+            assert_eq!(
+                read_at("dobby", SCHEDULE, &first).unwrap(),
+                "{\"version\":1}"
+            );
 
             // The message carries reason and run for attribution.
-            let log = git_dir(&repo_path("dobby"), &["log", "--format=%s %b", "-2"]).unwrap();
+            let log = git_dir(
+                &repo_path("dobby", SCHEDULE),
+                &["log", "--format=%s %b", "-2"],
+            )
+            .unwrap();
             assert!(log.contains("set_tasks"), "{log}");
             assert!(log.contains("run: run-2"), "{log}");
-            let count = git_dir(&repo_path("dobby"), &["rev-list", "--count", "main"]).unwrap();
+            let count = git_dir(
+                &repo_path("dobby", SCHEDULE),
+                &["rev-list", "--count", "main"],
+            )
+            .unwrap();
             assert_eq!(count, "2");
         });
     }

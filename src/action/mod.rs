@@ -528,7 +528,7 @@ pub async fn run_executor(
         },
         "knowledge" => exec_knowledge_push(worker, run_id, payload),
         "skills" => exec_skills_push(worker, run_id, payload),
-        "self" => exec_file_update(worker, payload),
+        "self" => exec_file_update(worker, payload, run_id),
         other => Err(format!("no executor \"{other}\" for intent \"{intent}\"")),
     }
 }
@@ -695,7 +695,7 @@ fn exec_term_send(worker: &str, payload: &Value) -> Result<Value, String> {
 /// After the write the whole config must still parse, or the edit is
 /// reverted and rejected — a worker cannot break the deployment, only
 /// change it (fail closed, exactly like a hand edit).
-fn exec_file_update(worker: &str, payload: &Value) -> Result<Value, String> {
+fn exec_file_update(worker: &str, payload: &Value, run_id: &str) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let hash = |bytes: &[u8]| -> String {
         let mut h = Sha256::new();
@@ -747,8 +747,20 @@ fn exec_file_update(worker: &str, payload: &Value) -> Result<Value, String> {
     if content == current {
         return Ok(json!({ "status": "unchanged", "sha256": current_hash }));
     }
+    // Validate BEFORE applying — nothing invalid ever lands
+    // (docs/plans/persistence-architecture.md). Everything decidable from
+    // this document alone is checked here, so the common breakage never
+    // touches the deployment at all.
+    let candidate_errors = crate::config::validate_worker_spec(short, content);
+    if !candidate_errors.is_empty() {
+        return Err(format!(
+            "rejected — the edit is invalid (nothing was written):\n{}",
+            candidate_errors.join("\n")
+        ));
+    }
     crate::statefile::write_atomic(&real, content.as_bytes())
         .map_err(|e| format!("write {rel}: {e}"))?;
+    // Backstop for cross-file checks a single document can't decide.
     if let Err(errors) = crate::config::load() {
         let revert = crate::statefile::write_atomic(&real, current.as_bytes());
         let reverted = if revert.is_ok() {
@@ -757,9 +769,20 @@ fn exec_file_update(worker: &str, payload: &Value) -> Result<Value, String> {
             "REVERT FAILED — tell your lead"
         };
         return Err(format!(
-            "rejected — the edit breaks config validation ({reverted}):\n{}",
+            "rejected — the edit breaks the wider config ({reverted}):\n{}",
             errors.join("\n")
         ));
+    }
+    // History: config is a governed document surface, same engine as the
+    // schedule (work/doc_repo.rs).
+    if let Err(e) = crate::work::doc_repo::commit(
+        short,
+        crate::work::doc_repo::CONFIG,
+        content,
+        "file_update",
+        (!run_id.is_empty()).then_some(run_id),
+    ) {
+        eprintln!("file-update [{worker}] history not recorded: {e}");
     }
     eprintln!("file-update [{worker}] {rel} ({} bytes)", content.len());
     Ok(json!({ "status": "ok", "sha256": hash(content.as_bytes()) }))
@@ -1243,6 +1266,7 @@ mod tests {
             "org/dobby",
             &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\"\n"),
                      "content": "name = \"dobby\" # edited\n" }),
+            "",
         )
         .unwrap();
         assert_eq!(ok["status"], "ok");
@@ -1256,18 +1280,32 @@ mod tests {
             "org/dobby",
             &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\"\n"),
                      "content": "clobber\n" }),
+            "",
         )
         .unwrap_err();
         assert!(err.contains("stale base_hash"), "{err}");
 
-        // An edit that breaks config validation is reverted.
+        // An invalid edit is refused BEFORE the write — nothing lands, so
+        // there is nothing to revert (validate-first, persistence plan).
         let err = exec_file_update(
             "org/dobby",
             &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\" # edited\n"),
                      "content": "not = valid = toml\n" }),
+            "",
         )
         .unwrap_err();
-        assert!(err.contains("reverted"), "{err}");
+        assert!(err.contains("nothing was written"), "{err}");
+
+        // Semantic breakage is caught the same way: a heartbeat that is not
+        // an interval never reaches the file.
+        let err = exec_file_update(
+            "org/dobby",
+            &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\" # edited\n"),
+                     "content": "name = \"dobby\"\nheartbeat = \"soon\"\n" }),
+            "",
+        )
+        .unwrap_err();
+        assert!(err.contains("heartbeat must be"), "{err}");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "name = \"dobby\" # edited\n"
@@ -1282,6 +1320,7 @@ mod tests {
             let err = exec_file_update(
                 "org/dobby",
                 &json!({ "path": p, "base_hash": "x", "content": "y" }),
+                "",
             )
             .unwrap_err();
             assert!(err.contains(hint), "{p}: {err}");

@@ -258,7 +258,13 @@ fn save_as(
     // Every mutation — the worker's and the host's alike — is also recorded
     // as a commit (work/schedule_repo.rs). History is not state: a failed
     // commit costs this revision's audit trail, never the plan itself.
-    if let Err(e) = crate::work::schedule_repo::commit(worker, &text, reason, run_id) {
+    if let Err(e) = crate::work::doc_repo::commit(
+        worker,
+        crate::work::doc_repo::SCHEDULE,
+        &text,
+        reason,
+        run_id,
+    ) {
         eprintln!("tms: {worker} schedule history not recorded ({reason}): {e}");
     }
     render_view(worker, p);

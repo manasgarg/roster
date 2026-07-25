@@ -693,17 +693,21 @@ fn exec_term_send(worker: &str, payload: &Value) -> Result<Value, String> {
     Ok(json!({ "delivered": "terminal", "channel_id": channel }))
 }
 
-/// `file_update` — the generic check-and-set write over the worker's own
+/// `file_update` — the generic check-and-set write over the channel's own
 /// editable files (docs/plans/worker-environment.md). The token is a content
 /// hash, so an out-of-band hand edit on the host invalidates any stale token
-/// a worker holds. Allowlist is server-side and deliberately short:
-/// `config/worker.toml` to start. The schedule has set_tasks (structured,
-/// versioned) and identity.md has the hard-gated identity action — this
-/// path refuses both rather than offering a weaker write route.
+/// the box holds. Allowlist is server-side and deliberately short:
+/// `config/channel.toml`. The schedule has set_tasks (structured, versioned)
+/// and identity.md has the hard-gated identity action — this path refuses
+/// both rather than offering a weaker write route.
+///
+/// A channel spec can only ever *narrow* the deployment's policy, which is
+/// what makes this edit safe to leave ungated: validation refuses an allow
+/// grant, an ungated action, or a raised trust level before anything lands.
 ///
 /// After the write the whole config must still parse, or the edit is
-/// reverted and rejected — a worker cannot break the deployment, only
-/// change it (fail closed, exactly like a hand edit).
+/// reverted and rejected — a channel cannot break the deployment, only
+/// narrow itself (fail closed, exactly like a hand edit).
 fn exec_file_update(worker: &str, payload: &Value, run_id: &str) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let hash = |bytes: &[u8]| -> String {
@@ -726,7 +730,12 @@ fn exec_file_update(worker: &str, payload: &Value, run_id: &str) -> Result<Value
         .ok_or("file_update needs \"content\" (the full new file)")?;
     let real =
         match rel {
-            "config/worker.toml" => crate::paths::worker_dir(short).join("worker.toml"),
+            "config/channel.toml" => crate::paths::channel_spec_file(short),
+            "config/worker.toml" => return Err(
+                "config/worker.toml is gone — this channel's own spec is config/channel.toml, and \
+                 it may only NARROW the deployment's policy (deny grants, gate actions)"
+                    .into(),
+            ),
             "config/identity.md" => return Err(
                 "identity.md is not written this way — propose the identity action; it waits for \
                  your lead's approval"
@@ -737,7 +746,7 @@ fn exec_file_update(worker: &str, payload: &Value, run_id: &str) -> Result<Value
             }
             other => {
                 return Err(format!(
-                    "\"{other}\" is not worker-editable — editable: config/worker.toml"
+                    "\"{other}\" is not editable from here — editable: config/channel.toml"
                 ))
             }
         };
@@ -760,12 +769,17 @@ fn exec_file_update(worker: &str, payload: &Value, run_id: &str) -> Result<Value
     // (docs/plans/persistence-architecture.md). Everything decidable from
     // this document alone is checked here, so the common breakage never
     // touches the deployment at all.
-    let candidate_errors = crate::config::validate_worker_spec(short, content);
+    let candidate_errors = crate::config::validate_channel_spec(short, content);
     if !candidate_errors.is_empty() {
         return Err(format!(
             "rejected — the edit is invalid (nothing was written):\n{}",
             candidate_errors.join("\n")
         ));
+    }
+    // A channel with no spec is the normal case, so the first narrowing edit
+    // is also what creates the directory.
+    if let Some(dir) = real.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }
     crate::statefile::write_atomic(&real, content.as_bytes())
         .map_err(|e| format!("write {rel}: {e}"))?;
@@ -1112,14 +1126,10 @@ fn exec_identity(worker: &str, payload: &Value) -> Result<Value, String> {
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
         .ok_or("identity-edit needs a non-empty \"identity\" field")?;
-    let short = worker.strip_prefix("org/").unwrap_or(worker);
-    let path = crate::run::boxed::identity_path(short);
+    let path = crate::run::boxed::identity_path();
     let dir = path.parent().ok_or("bad identity path")?;
     if !dir.exists() {
-        return Err(format!(
-            "no worker directory {} — is \"{short}\" a real worker?",
-            dir.display()
-        ));
+        return Err(format!("no config directory {}", dir.display()));
     }
     write_atomic(&path, content)?;
     eprintln!(
@@ -1159,9 +1169,8 @@ fn write_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
 
 /// A current-vs-proposed unified diff of a file (for `gates show` on an
 /// identity/purpose gate — the reviewer sees exactly what would change).
-pub fn identity_diff(worker: &str, proposed: &str) -> Option<String> {
-    let short = worker.strip_prefix("org/").unwrap_or(worker);
-    file_diff(&crate::run::boxed::identity_path(short), proposed)
+pub fn identity_diff(_worker: &str, proposed: &str) -> Option<String> {
+    file_diff(&crate::run::boxed::identity_path(), proposed)
 }
 
 pub fn purpose_diff(channel_id: &str, proposed: &str) -> Option<String> {
@@ -1232,13 +1241,13 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         std::env::set_var("ROSTER_ROOT", dir.path());
-        // A minimal deployment that config::load() accepts.
+        // A minimal deployment that config::load() accepts: no worker specs
+        // (they are a hard error now), one deployment-wide action for the
+        // narrowing checks to measure a channel's against.
         std::fs::create_dir_all(crate::paths::config_root()).unwrap();
-        std::fs::write(crate::paths::org_file(), "").unwrap();
-        std::fs::create_dir_all(crate::paths::worker_dir("dobby")).unwrap();
         std::fs::write(
-            crate::paths::worker_dir("dobby").join("worker.toml"),
-            "name = \"dobby\"\n",
+            crate::paths::org_file(),
+            "[[action]]\nname = \"message-user\"\nexecutor = \"message-user\"\ntrust = \"auto\"\n",
         )
         .unwrap();
         (guard, dir)
@@ -1268,30 +1277,34 @@ mod tests {
         assert_eq!(channel_credential_name("org/dobby", "slack"), "slack");
     }
 
+    /// The edit must land in the file the loader reads. It wrote
+    /// `config/worker.toml` for a release after the loader stopped reading it:
+    /// every check below still passed, and none of it did anything.
     #[test]
-    fn file_update_cas_accepts_stales_and_reverts() {
+    fn file_update_writes_the_spec_the_loader_reads() {
         let _sb = sandbox();
-        let path = crate::paths::worker_dir("dobby").join("worker.toml");
+        let path = crate::paths::channel_spec_file("dobby");
+        let base = "slug = \"dobby\"\n";
 
-        // Correct hash lands the edit.
+        // A channel with no spec is the normal case, so the first edit also
+        // creates the directory. Empty content hashes to sha("").
         let ok = exec_file_update(
             "org/dobby",
-            &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\"\n"),
-                     "content": "name = \"dobby\" # edited\n" }),
+            &json!({ "path": "config/channel.toml", "base_hash": sha(""), "content": base }),
             "",
         )
         .unwrap();
         assert_eq!(ok["status"], "ok");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "name = \"dobby\" # edited\n"
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), base);
+        assert!(
+            crate::config::load().is_ok_and(|c| c.workers.contains(&"dobby".to_string())),
+            "the spec must be visible to the loader — that is the whole point"
         );
 
         // A stale hash is a clean conflict, not a write.
         let err = exec_file_update(
             "org/dobby",
-            &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\"\n"),
-                     "content": "clobber\n" }),
+            &json!({ "path": "config/channel.toml", "base_hash": sha(""), "content": "clobber\n" }),
             "",
         )
         .unwrap_err();
@@ -1301,33 +1314,55 @@ mod tests {
         // there is nothing to revert (validate-first, persistence plan).
         let err = exec_file_update(
             "org/dobby",
-            &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\" # edited\n"),
+            &json!({ "path": "config/channel.toml", "base_hash": sha(base),
                      "content": "not = valid = toml\n" }),
             "",
         )
         .unwrap_err();
         assert!(err.contains("nothing was written"), "{err}");
 
-        // Semantic breakage is caught the same way: a heartbeat that is not
-        // an interval never reaches the file.
-        let err = exec_file_update(
+        // A channel spec may only NARROW. Each of these would widen it, and
+        // the flipped rule order means a widening rule would actually win.
+        for (content, hint) in [
+            (
+                "slug = \"dobby\"\n[[grant]]\nname = \"anything\"\nverdict = \"allow\"\n",
+                "only narrow",
+            ),
+            (
+                "slug = \"dobby\"\n[[action]]\nname = \"repo-push\"\nexecutor = \"repo-push\"\n",
+                "never grant one",
+            ),
+            (
+                "slug = \"dobby\"\n[[trust]]\nintent = \"message-user\"\nlevel = \"auto\"\n",
+                "must be \"gate\"",
+            ),
+        ] {
+            let err = exec_file_update(
+                "org/dobby",
+                &json!({ "path": "config/channel.toml", "base_hash": sha(base), "content": content }),
+                "",
+            )
+            .unwrap_err();
+            assert!(err.contains(hint), "{content}: {err}");
+        }
+
+        // Narrowing the deployment's own action is allowed.
+        let tighter =
+            "slug = \"dobby\"\n[[action]]\nname = \"message-user\"\nexecutor = \"message-user\"\ntrust = \"gate\"\n";
+        exec_file_update(
             "org/dobby",
-            &json!({ "path": "config/worker.toml", "base_hash": sha("name = \"dobby\" # edited\n"),
-                     "content": "name = \"dobby\"\nheartbeat = \"soon\"\n" }),
+            &json!({ "path": "config/channel.toml", "base_hash": sha(base), "content": tighter }),
             "",
         )
-        .unwrap_err();
-        assert!(err.contains("heartbeat must be"), "{err}");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "name = \"dobby\" # edited\n"
-        );
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), tighter);
 
         // Paths with their own write channels are refused by name.
         for (p, hint) in [
             ("config/identity.md", "identity"),
             ("schedule.json", "set_tasks"),
-            ("journal/journal.jsonl", "not worker-editable"),
+            ("config/worker.toml", "config/channel.toml"),
+            ("journal/journal.jsonl", "not editable from here"),
         ] {
             let err = exec_file_update(
                 "org/dobby",

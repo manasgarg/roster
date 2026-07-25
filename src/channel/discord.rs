@@ -787,13 +787,15 @@ async fn handle_message(
     if surface_id.is_empty() {
         return;
     }
-    let channel_id = crate::channel::links::logical_of(surface_id);
-    let channel_id = channel_id.as_str();
     // Attachment rule: an out-of-scope surface doesn't exist for this
     // listener — not persisted, not answered, no attachments fetched.
     if out_of_scope(worker, credential, d["guild_id"].as_str(), surface_id) {
         return;
     }
+    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
+        return;
+    };
+    let channel_id = channel_id.as_str();
     let is_dm = d["guild_id"].as_str().is_none();
     if is_dm {
         if let Err(e) = set_channel_trust(surface_id, true) {

@@ -1,6 +1,6 @@
 ---
 name: self-improvement-workflow
-description: How to review your own work and get better — reading your run history and journal, learning from failures and denials, and turning lessons into notes, schedule changes, and proposals. Use this during heartbeats or after work goes wrong.
+description: How to review your own work and get better — reading your run history and journal, learning from failures and denials, and turning lessons into notes, schedule changes, and proposals. Use this in a quiet moment or after work goes wrong.
 ---
 
 # Getting better

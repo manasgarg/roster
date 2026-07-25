@@ -359,10 +359,30 @@ pub fn load() -> Result<Loaded, Vec<String>> {
         }
     };
 
+    // A worker spec left on disk is a deployment that never migrated. Loading
+    // past it boots with none of its grants, budgets, actions or trust — the
+    // bot goes mute while the gateway denies everything, and it reads as a bug
+    // rather than a migration. Say so instead (docs/plans/one-identity-one-room.md).
+    for stray in stray_worker_specs() {
+        errors.push(format!(
+            "{}: the worker entity is gone — this deployment has one identity \
+             (config/identity.md) and one spec per channel (config/channels/<slug>/channel.toml). \
+             Move its grants, budgets, actions and trust into org.toml, its identity into \
+             config/identity.md, then delete config/workers/",
+            stray.display()
+        ));
+    }
+
     let mut rules: Vec<Value> = Vec::new();
     let mut limits: Vec<Value> = Vec::new();
     let mut actions: Vec<Value> = Vec::new();
     let mut trust: Vec<Value> = Vec::new();
+    // Deployment-wide rules are collected apart and appended AFTER the
+    // channels', because the judge and the trust ladder are first-match-wins:
+    // a channel that cannot be reached before org cannot narrow anything.
+    let mut org_rules: Vec<Value> = Vec::new();
+    let mut org_actions: Vec<Value> = Vec::new();
+    let mut org_trust: Vec<Value> = Vec::new();
     let mut listeners: Vec<(String, String, String)> = Vec::new();
     let mut exposes: Vec<Expose> = Vec::new();
     let mut workers: Vec<String> = Vec::new();
@@ -385,13 +405,13 @@ pub fn load() -> Result<Loaded, Vec<String>> {
 
     warn_rule_shape(&org, "org.toml", &mut errors);
     for g in array(&org, "grant") {
-        rules.push(with_scope(g, "org"));
+        org_rules.push(with_scope(g, "org"));
     }
     for a in array(&org, "action") {
-        actions.push(with_scope(a, "org"));
+        org_actions.push(with_scope(a, "org"));
     }
     for t in array(&org, "trust") {
-        trust.push(with_scope(t, "org"));
+        org_trust.push(with_scope(t, "org"));
     }
     let org_budget = org.get("budget");
     for l in org_budget.map(|b| array(b, "limit")).unwrap_or_default() {
@@ -499,14 +519,54 @@ pub fn load() -> Result<Loaded, Vec<String>> {
                 Err(e) => errors.push(format!("{name} [knowledge]: {e}")),
             }
             warn_rule_shape(&w, &name, &mut errors);
+            // A channel spec is reached before org now, so first-match-wins
+            // would let it widen as easily as narrow. These three checks are
+            // what make "override to narrow" true rather than aspirational:
+            // a channel may deny, may gate, and may lower trust — never the
+            // reverse, and never conjure an action the deployment withheld.
             for g in array(&w, "grant") {
-                rules.push(with_scope(g, &scope));
+                let g = with_scope(g, &scope);
+                match g.get("verdict").and_then(Value::as_str) {
+                    Some("deny") => rules.push(g),
+                    other => errors.push(format!(
+                        "{name} [[grant]] {}: a channel may only narrow — verdict must be \"deny\", not {:?}. \
+                         Access is granted deployment-wide in org.toml.",
+                        g.get("name").and_then(Value::as_str).unwrap_or("?"),
+                        other.unwrap_or("unset")
+                    )),
+                }
             }
             for a in array(&w, "action") {
-                actions.push(with_scope(a, &scope));
+                let a = with_scope(a, &scope);
+                let action = a.get("name").and_then(Value::as_str).unwrap_or("");
+                match org_actions
+                    .iter()
+                    .find(|o| o.get("name").and_then(Value::as_str) == Some(action))
+                {
+                    None => errors.push(format!(
+                        "{name} [[action]] {action:?}: a channel may only narrow — this action is \
+                         not granted in org.toml, and a channel cannot grant one"
+                    )),
+                    Some(o) if trust_rank(&a) > trust_rank(o) => errors.push(format!(
+                        "{name} [[action]] {action:?}: trust {:?} is looser than the deployment's \
+                         {:?} — a channel may only lower it",
+                        a.get("trust").and_then(Value::as_str).unwrap_or("gate"),
+                        o.get("trust").and_then(Value::as_str).unwrap_or("gate"),
+                    )),
+                    Some(_) => actions.push(a),
+                }
             }
             for t in array(&w, "trust") {
-                trust.push(with_scope(t, &scope));
+                let t = with_scope(t, &scope);
+                match t.get("level").and_then(Value::as_str) {
+                    Some("gate") => trust.push(t),
+                    other => errors.push(format!(
+                        "{name} [[trust]] {:?}: a channel may only narrow — level must be \"gate\", \
+                         not {:?}",
+                        t.get("intent").and_then(Value::as_str).unwrap_or("?"),
+                        other.unwrap_or("unset")
+                    )),
+                }
             }
             // [[trigger]] retired (docs/work.md): periodic
             // invocation is the heartbeat; other cadences are the worker's own
@@ -546,6 +606,14 @@ pub fn load() -> Result<Loaded, Vec<String>> {
             }
         }
     }
+
+    // Deployment-wide last: a channel's narrowing rule is only a narrowing if
+    // the judge reaches it first.
+    rules.extend(org_rules);
+    actions.extend(org_actions);
+    trust.extend(org_trust);
+    // Budgets need no reordering: every applicable limit binds, so a channel
+    // limit narrows by construction and can never widen.
 
     // Service connections (connections/<name>.toml). Their grants are spliced
     // BEFORE all hand-written grants: first-match-wins, and a connection is
@@ -1446,6 +1514,36 @@ pub fn snapshot() -> Result<Arc<Loaded>, String> {
 }
 
 /// mtime+len of every config file, so an edit anywhere invalidates the cache.
+/// How loose a trust level is: a channel may move an action down this ladder,
+/// never up. Unset means the action grant's own default, T0.
+fn trust_rank(v: &Value) -> u8 {
+    match v.get("trust").and_then(Value::as_str).unwrap_or("gate") {
+        "auto" => 2,
+        "earned" => 1,
+        _ => 0,
+    }
+}
+
+/// Worker specs still on disk, if any. Empty directories don't count — the
+/// box's `self/config` mount used to conjure those, and a leftover mountpoint
+/// is not an unmigrated deployment.
+fn stray_worker_specs() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(paths::workers_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            let dir = e.path();
+            ["worker.toml", "identity.md", "charter.md"]
+                .into_iter()
+                .map(move |f| dir.join(f))
+        })
+        .filter(|p| p.is_file())
+        .collect();
+    found.sort();
+    found
+}
+
 fn fingerprint() -> String {
     fn stamp(path: &std::path::Path) -> String {
         std::fs::metadata(path)
@@ -1463,12 +1561,20 @@ fn fingerprint() -> String {
     // providers.toml feeds registry_json(), which load() validates connections
     // against — so an edit here must invalidate the cache too, or the daemon
     // serves a policy that `validate` already rejects.
-    let mut parts = vec![stamp(&paths::org_file()), stamp(&paths::providers_file())];
-    let mut names: Vec<PathBuf> = std::fs::read_dir(paths::workers_dir())
+    // The registry decides which channels exist at all, so a newly adopted
+    // room must invalidate the cache the same way a spec edit does — load()
+    // enumerates registry ∪ config/channels/.
+    let mut parts = vec![
+        stamp(&paths::org_file()),
+        stamp(&paths::providers_file()),
+        stamp(&paths::channel_links_file()),
+        stamp(&paths::channels_config_dir()),
+    ];
+    let mut names: Vec<PathBuf> = std::fs::read_dir(paths::channels_config_dir())
         .into_iter()
         .flatten()
         .flatten()
-        .map(|e| e.path().join("worker.toml"))
+        .map(|e| e.path().join("channel.toml"))
         .collect();
     names.sort();
     for spec in names {
@@ -1564,22 +1670,22 @@ fn merge_json(base: &mut Value, overlay: Value) {
     }
 }
 
-/// Validate a *candidate* `workers/<name>/worker.toml` before it is written
+/// Validate a *candidate* `channels/<slug>/channel.toml` before it is written
 /// (docs/plans/persistence-architecture.md: nothing invalid ever lands).
-/// Covers every check that depends only on this document — parse, declared
-/// name, the policy blocks, retired keys, heartbeat, expose shapes. Checks
-/// that span files (one listener per credential) stay with the whole-config
-/// pass, which the caller keeps as a backstop.
-pub fn validate_worker_spec(name: &str, text: &str) -> Vec<String> {
+/// Covers every check that depends only on this document plus org.toml —
+/// parse, declared slug, the policy blocks, the narrowing rules, retired
+/// keys, expose shapes. Checks that span other files stay with the
+/// whole-config pass, which the caller keeps as a backstop.
+pub fn validate_channel_spec(slug: &str, text: &str) -> Vec<String> {
     let mut errors: Vec<String> = Vec::new();
     let w: toml::Value = match toml::from_str(text) {
         Ok(v) => v,
-        Err(e) => return vec![format!("{name}/worker.toml does not parse: {e}")],
+        Err(e) => return vec![format!("{slug}/channel.toml does not parse: {e}")],
     };
-    let declared = w.get("name").and_then(|v| v.as_str());
-    if declared != Some(name) {
+    let declared = w.get("slug").and_then(|v| v.as_str());
+    if declared != Some(slug) {
         errors.push(format!(
-            "name {declared:?} must match the worker folder \"{name}\""
+            "slug {declared:?} must match the channel folder \"{slug}\""
         ));
     }
     // The org file supplies the defaults each worker block overlays.
@@ -1604,28 +1710,70 @@ pub fn validate_worker_spec(name: &str, text: &str) -> Vec<String> {
         }
         Err(e) => errors.push(format!("[knowledge]: {e}")),
     }
-    warn_rule_shape(&w, name, &mut errors);
-    if w.get("trigger").is_some() {
-        errors.push(
-            "[[trigger]] has retired — set heartbeat = \"30m\" and move cadences into recurring tasks"
-                .into(),
-        );
+    warn_rule_shape(&w, slug, &mut errors);
+    // The narrowing rules, checked here so an invalid spec never lands rather
+    // than being caught by the whole-config backstop after the write.
+    let org_actions: Vec<Value> = array(&org, "action")
+        .iter()
+        .map(|a| with_scope(a, "org"))
+        .collect();
+    for g in array(&w, "grant") {
+        if with_scope(g, slug).get("verdict").and_then(Value::as_str) != Some("deny") {
+            errors.push(
+                "[[grant]]: a channel may only narrow — verdict must be \"deny\". Access is \
+                 granted deployment-wide in org.toml."
+                    .into(),
+            );
+        }
     }
-    match w.get("heartbeat") {
-        None => {}
-        Some(v) => match v.as_str() {
+    for a in array(&w, "action") {
+        let a = with_scope(a, slug);
+        let action = a.get("name").and_then(Value::as_str).unwrap_or("");
+        match org_actions
+            .iter()
+            .find(|o| o.get("name").and_then(Value::as_str) == Some(action))
+        {
             None => errors.push(format!(
-                "heartbeat must be a string like \"30m\" or \"off\", not {v}"
+                "[[action]] {action:?}: not granted in org.toml — a channel may narrow an \
+                 action, never grant one"
             )),
-            Some(s) if s != "off" && crate::work::tms::parse_interval(s).is_none() => errors.push(
-                format!("heartbeat must be an interval (\"every 30m\") or \"off\", not \"{s}\""),
-            ),
+            Some(o) if trust_rank(&a) > trust_rank(o) => errors.push(format!(
+                "[[action]] {action:?}: trust is looser than the deployment's — a channel may \
+                 only lower it"
+            )),
             Some(_) => {}
-        },
+        }
+    }
+    for t in array(&w, "trust") {
+        if with_scope(t, slug).get("level").and_then(Value::as_str) != Some("gate") {
+            errors.push("[[trust]]: a channel may only narrow — level must be \"gate\"".into());
+        }
+    }
+    for (key, gone) in [
+        (
+            "trigger",
+            "[[trigger]] has retired — use a recurring template in this room's schedule",
+        ),
+        (
+            "heartbeat",
+            "`heartbeat` has retired — the host tick replaced it; use a recurring template",
+        ),
+        (
+            "channels",
+            "[channels] moved to the connection — declare the bot with a [listen] block",
+        ),
+        (
+            "name",
+            "`name` is not a channel key — the folder names the channel, and `slug` declares it",
+        ),
+    ] {
+        if w.get(key).is_some() {
+            errors.push(gone.into());
+        }
     }
     let mut exposes = Vec::new();
     for e in array(&w, "expose") {
-        parse_expose(e, &format!("org/{name}"), name, &mut exposes, &mut errors);
+        parse_expose(e, &format!("org/{slug}"), slug, &mut exposes, &mut errors);
     }
     errors
 }
@@ -1684,6 +1832,93 @@ mod tests {
 
     fn toml(s: &str) -> toml::Value {
         toml::from_str(s).unwrap()
+    }
+
+    /// "Deployment-wide, narrowed per channel" is a claim about ORDER: the
+    /// judge and the trust ladder are first-match-wins, so a channel rule the
+    /// judge reaches second can never narrow anything. Flipping the order
+    /// makes the opposite risk real — a channel rule that *widens* would now
+    /// win — so both halves belong in one test.
+    #[test]
+    fn a_channel_narrows_the_deployment_and_cannot_widen_it() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+        std::fs::create_dir_all(paths::config_root()).unwrap();
+        std::fs::write(
+            paths::org_file(),
+            "[[grant]]\nname = \"web\"\nverdict = \"allow\"\n[grant.match]\nhost = \"*\"\n\n\
+             [[action]]\nname = \"message-user\"\nexecutor = \"message-user\"\ntrust = \"auto\"\n",
+        )
+        .unwrap();
+        let spec = paths::channel_spec_file("quiet");
+        std::fs::create_dir_all(spec.parent().unwrap()).unwrap();
+        std::fs::write(
+            &spec,
+            "slug = \"quiet\"\n[[grant]]\nname = \"no-web\"\nverdict = \"deny\"\n\
+             [grant.match]\nhost = \"*\"\n",
+        )
+        .unwrap();
+
+        let loaded = load().expect("a narrowing spec must load");
+        let names: Vec<&str> = loaded
+            .policy
+            .rules
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["no-web", "web"],
+            "the channel's rule must be reached before the deployment's"
+        );
+
+        for (spec_text, hint) in [
+            (
+                "slug = \"quiet\"\n[[grant]]\nname = \"more\"\nverdict = \"allow\"\n",
+                "only narrow",
+            ),
+            (
+                "slug = \"quiet\"\n[[action]]\nname = \"repo-push\"\nexecutor = \"repo-push\"\n",
+                "cannot grant one",
+            ),
+            (
+                "slug = \"quiet\"\n[[action]]\nname = \"message-user\"\nexecutor = \"message-user\"\ntrust = \"auto\"\n[[trust]]\nintent = \"message-user\"\nlevel = \"auto\"\n",
+                "only narrow",
+            ),
+        ] {
+            std::fs::write(&spec, spec_text).unwrap();
+            let err = load().err().expect("must be refused").join("\n");
+            assert!(err.contains(hint), "{spec_text}\ngot: {err}");
+        }
+    }
+
+    /// An unmigrated deployment must say so. Loading past a worker spec boots
+    /// with none of its grants — the bot goes mute while the gateway denies
+    /// everything, which reads as a bug rather than a migration.
+    #[test]
+    fn a_leftover_worker_spec_is_fatal_but_an_empty_mountpoint_is_not() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+        std::fs::create_dir_all(paths::config_root()).unwrap();
+        std::fs::write(paths::org_file(), "").unwrap();
+
+        // What the box's old self/config mount left behind: an empty dir.
+        std::fs::create_dir_all(paths::worker_dir("dobby")).unwrap();
+        assert!(load().is_ok(), "an empty mountpoint is not a migration");
+
+        std::fs::write(
+            paths::worker_dir("dobby").join("worker.toml"),
+            "name = \"dobby\"\n",
+        )
+        .unwrap();
+        let err = load().err().expect("must be refused").join("\n");
+        assert!(err.contains("the worker entity is gone"), "{err}");
     }
 
     #[test]

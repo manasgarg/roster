@@ -415,7 +415,9 @@ async fn handle_message(
     if surface_id.is_empty() {
         return;
     }
-    let channel_id = crate::channel::links::logical_of(surface_id);
+    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
+        return;
+    };
     let channel_id = channel_id.as_str();
     let is_dm = event["channel_type"].as_str() == Some("im");
     if is_dm {

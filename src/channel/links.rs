@@ -6,8 +6,9 @@
 //! than a rule to enforce. Linking merges conversation, never authority.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Registry {
@@ -291,7 +292,51 @@ fn slug_taken(slug: &str) -> bool {
 /// The slug is derived from what the listener learned about the room. This
 /// is the unattended path — autoprovisioning and the home-room migration.
 /// For a name the operator chose, see [`adopt_as`].
-#[allow(dead_code)] // caller lands with autoprovisioning
+/// Should this surface be served, and as which channel?
+///
+/// A surface the registry names resolves to its channel. One nobody named is
+/// served only if the deployment allows autoprovisioning — off by default,
+/// because a channel is a whole mind (its own store, memory, knowledge and
+/// skills), and minting one for any room a bot can see is a decision rather
+/// than a side effect (docs/plans/one-identity-one-room.md).
+///
+/// This runs after the scope check, so "in scope" and "is a channel" stay
+/// separate questions: an operator can widen a bot's territory without
+/// every room in it becoming a governed subject.
+pub fn admit(surface_id: &str) -> Option<String> {
+    if let Some(slug) = in_registry(surface_id) {
+        return Some(slug);
+    }
+    let allowed = crate::config::snapshot()
+        .map(|c| c.fleet.autoprovision)
+        .unwrap_or(false);
+    if !allowed {
+        // Once per surface: an ignored busy room would otherwise flood the log.
+        static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let mut seen = SEEN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if seen.insert(surface_id.to_string()) {
+            eprintln!(
+                "channel: ignoring messages from {surface_id} — no channel names it and \
+                 [fleet] autoprovision is off. To serve it: roster channel add <name> {surface_id}"
+            );
+        }
+        return None;
+    }
+    match adopt(surface_id) {
+        Ok(slug) => {
+            eprintln!("channel: autoprovisioned {surface_id} as \"{slug}\"");
+            Some(slug)
+        }
+        Err(e) => {
+            eprintln!("channel: could not autoprovision {surface_id}: {e}");
+            None
+        }
+    }
+}
+
 pub fn adopt(surface_id: &str) -> Result<String, String> {
     if let Some(existing) = in_registry(surface_id) {
         return Ok(existing);

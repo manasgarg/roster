@@ -921,12 +921,18 @@ async fn provision_box(
     args.extend([
         "-v".into(),
         format!("{}:{SELF_MOUNT}:ro", self_view.display()),
-        "-v".into(),
-        format!(
-            "{}:{SELF_MOUNT}/config:ro",
-            crate::paths::worker_dir(short).display()
-        ),
     ]);
+    // The channel's own config, when it has one. Bound only if it exists:
+    // docker creates a missing bind source as a root-owned directory, and the
+    // source here lives inside the hand-edited config root. A channel with no
+    // spec runs on deployment policy and sees the composed empty dir.
+    let spec_dir = crate::paths::channel_config_dir(short);
+    if spec_dir.is_dir() {
+        args.extend([
+            "-v".into(),
+            format!("{}:{SELF_MOUNT}/config:ro", spec_dir.display()),
+        ]);
+    }
     // The worker's complete run history, raw and read-only: transcripts,
     // compiled prompts, outcomes — every channel it served. A worker is
     // scoped to channels that can be trusted, so its own record is its to
@@ -1020,14 +1026,27 @@ async fn provision_box(
             }
         }
     }
-    // The room's memory is writable only in the room's own live session. A
-    // task the room filed may read what it knows and report back there, where
-    // a later turn can record it — but a queued run must not rewrite the
-    // room's account of its people. The nested bind lands after the store
-    // bind (docker mounts by depth), so read-only wins inside a rw parent.
-    if !task_id.is_empty() {
-        let memory = crate::paths::worker_store_dir(short).join("memory");
-        std::fs::create_dir_all(&memory)?;
+    // Memory lives inside the store, which every run mounts read-write, so
+    // access is decided here by a nested bind — it lands after the store bind
+    // (docker mounts by depth), and the deeper mount wins inside a rw parent.
+    // The mountpoint is created host-side so docker does not mkdir it as root.
+    let memory = crate::paths::worker_store_dir(short).join("memory");
+    std::fs::create_dir_all(&memory)?;
+    if !exposed {
+        // A clean run holds a WRITABLE gated clone. If it could also read the
+        // room's account of its people, the clean-room boundary would be a
+        // formality — the two halves of the leak in one box. Same predicate,
+        // same reason as the channel record above: mask it with an empty dir.
+        let masked = run_dir.join("memory-empty");
+        std::fs::create_dir_all(&masked)?;
+        args.extend([
+            "-v".into(),
+            format!("{}:{STORE_MOUNT}/memory:ro", masked.display()),
+        ]);
+    } else if !task_id.is_empty() {
+        // A task the room filed may read what the room knows and report back
+        // there, where a later turn can record it — but a queued run must not
+        // rewrite the room's account of its people.
         args.extend([
             "-v".into(),
             format!("{}:{STORE_MOUNT}/memory:ro", memory.display()),
@@ -1681,10 +1700,11 @@ fn box_extensions(repo: &Path) -> Vec<String> {
     paths
 }
 
-/// Owner-controlled worker identity path. Prompt assembly lives in the context
-/// compiler; this helper remains for the identity admin surfaces.
-pub fn identity_path(worker: &str) -> PathBuf {
-    crate::paths::worker_dir(worker).join("identity.md")
+/// The deployment's identity — one file, read by every channel. Prompt
+/// assembly lives in the context compiler; this helper remains for the
+/// identity admin surfaces, which must write the file the compiler reads.
+pub fn identity_path() -> PathBuf {
+    crate::paths::identity_file()
 }
 
 fn home_dir() -> PathBuf {

@@ -633,11 +633,11 @@ pub async fn run(
             if rank < 2 {
                 return denied("server admins");
             }
-            match std::fs::read_to_string(crate::run::boxed::identity_path(worker)) {
+            match std::fs::read_to_string(crate::run::boxed::identity_path()) {
                 Ok(p) if !p.trim().is_empty() => {
-                    format!("{worker}'s identity:\n```\n{}\n```", p.trim())
+                    format!("This deployment's identity:\n```\n{}\n```", p.trim())
                 }
-                _ => format!("{worker} has no identity.md set."),
+                _ => "This deployment has no identity.md set.".into(),
             }
         }
         _ => "Unknown command — /help lists them.".into(),

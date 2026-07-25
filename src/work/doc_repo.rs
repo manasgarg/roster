@@ -90,6 +90,7 @@ pub fn commit(
 
 /// The current head of `main`, if the repo exists and has one. This is the
 /// commit id that a later stage promotes into the cas precondition.
+#[allow(dead_code)] // read side landed ahead of the cas precondition that calls it
 pub fn head_commit(worker: &str, surface: Surface) -> Option<String> {
     let repo = repo_path(worker, surface);
     repo.is_dir().then(|| head(&repo)).flatten()
@@ -97,6 +98,7 @@ pub fn head_commit(worker: &str, surface: Surface) -> Option<String> {
 
 /// The schedule as of a commit — point-in-time recovery, and how an
 /// operator answers "what did the plan look like before that run".
+#[allow(dead_code)] // read side landed ahead of the CLI that exposes it
 pub fn read_at(worker: &str, surface: Surface, commit: &str) -> Result<String, String> {
     let repo = repo_path(worker, surface);
     if !repo.is_dir() {

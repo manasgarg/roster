@@ -122,8 +122,15 @@ pub fn workers_data_dir() -> PathBuf {
     data_root().join("workers")
 }
 
+/// One channel's whole footprint. The parameter is a channel slug now — the
+/// worker entity is gone and the channel took its slot
+/// (docs/plans/one-identity-one-room.md), so every `worker_*` path below
+/// resolves under `data/channels/<slug>/` and lands exactly where the
+/// home-room migration put it. The names still say "worker" while the
+/// identifier rename works its way through; the *layout* is already the new
+/// one, and this file is where the layout is defined.
 pub fn worker_data_dir(worker: &str) -> PathBuf {
-    workers_data_dir().join(short_worker(worker))
+    channel_dir(short_worker(worker))
 }
 
 pub fn worker_queue_dir(worker: &str) -> PathBuf {

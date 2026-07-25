@@ -311,9 +311,6 @@ pub struct Loaded {
     pub policy: Policy,
     pub budget: BudgetPolicy,
     pub actions: ActionPolicy,
-    /// worker → heartbeat interval string ("every 30m" default; "off"
-    /// disables). The TMS keeps each worker's system template in line.
-    pub heartbeats: std::collections::HashMap<String, String>,
     pub context: CompiledContextPolicy,
     pub memory: CompiledMemoryPolicy,
     pub storage: CompiledStoragePolicy,
@@ -366,8 +363,6 @@ pub fn load() -> Result<Loaded, Vec<String>> {
     let mut limits: Vec<Value> = Vec::new();
     let mut actions: Vec<Value> = Vec::new();
     let mut trust: Vec<Value> = Vec::new();
-    let mut heartbeats: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
     let mut listeners: Vec<(String, String, String)> = Vec::new();
     let mut exposes: Vec<Expose> = Vec::new();
     let mut workers: Vec<String> = Vec::new();
@@ -430,43 +425,52 @@ pub fn load() -> Result<Loaded, Vec<String>> {
     let box_policy = parse_box_policy(org.get("box"));
     let fleet = parse_fleet_policy(org.get("fleet"), &mut errors);
 
-    let workers_dir = paths::workers_dir();
-    if workers_dir.is_dir() {
-        let mut names: Vec<String> = std::fs::read_dir(&workers_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
+    // Channels are the governed subjects. They are enumerated from the
+    // registry — the rooms that actually exist — unioned with any the
+    // operator wrote a spec for. A channel with no spec is the normal case
+    // and runs on deployment policy; the spec exists only to *narrow* it.
+    {
+        let mut names: Vec<String> = crate::channel::links::registered();
+        names.extend(
+            std::fs::read_dir(paths::channels_config_dir())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned()),
+        );
         names.sort();
+        names.dedup();
         for name in names {
-            let spec = workers_dir.join(&name).join("worker.toml");
-            if !spec.exists() {
-                continue;
-            }
-            // "org" is the fleet: the root scope, the fleet-wide grant edge.
-            // A worker by that name would collide with both — fail closed.
+            let spec = paths::channel_spec_file(&name);
+            // "org" is the deployment: the root scope, the fleet-wide grant
+            // edge. A channel by that name would collide with both.
             if name == "org" {
                 errors.push(format!(
-                    "{}: \"org\" is reserved (the org scope and the fleet-wide [grant.org] edge) — rename the worker",
+                    "{}: \"org\" is reserved (the org scope and the fleet-wide [grant.org] edge) — rename the channel",
                     spec.display()
                 ));
                 continue;
             }
-            let w = match read_toml(&spec) {
-                Ok(v) => v,
-                Err(e) => {
-                    errors.push(format!("{}: {e}", spec.display()));
+            let w = match spec.exists() {
+                false => toml::Value::Table(Default::default()),
+                true => match read_toml(&spec) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        errors.push(format!("{}: {e}", spec.display()));
+                        continue;
+                    }
+                },
+            };
+            if spec.exists() {
+                let declared = w.get("slug").and_then(|v| v.as_str());
+                if declared != Some(name.as_str()) {
+                    errors.push(format!(
+                        "{}: slug {declared:?} != folder \"{name}\"",
+                        spec.display()
+                    ));
                     continue;
                 }
-            };
-            let declared = w.get("name").and_then(|v| v.as_str());
-            if declared != Some(name.as_str()) {
-                errors.push(format!(
-                    "{}: name {declared:?} != folder \"{name}\"",
-                    spec.display()
-                ));
-                continue;
             }
             let scope = format!("org/{name}");
             workers.push(name.clone());
@@ -514,26 +518,16 @@ pub fn load() -> Result<Loaded, Vec<String>> {
                     "{name}: [[trigger]] has retired — set heartbeat = \"30m\" and move cadences into the worker's recurring tasks (talk to it, or roster worker task ls)"
                 ));
             }
-            let heartbeat = match w.get("heartbeat") {
-                None => "every 30m".to_string(),
-                Some(v) => match v.as_str() {
-                    Some(s) => s.to_string(),
-                    // Present but wrong-typed (e.g. `heartbeat = 60`) — don't
-                    // silently substitute the default; say so.
-                    None => {
-                        errors.push(format!(
-                            "{name}: heartbeat must be a string like \"30m\" or \"off\", not {v}"
-                        ));
-                        "every 30m".to_string()
-                    }
-                },
-            };
-            if heartbeat != "off" && crate::work::tms::parse_interval(&heartbeat).is_none() {
+            // `heartbeat` is retired: the pulse is the dispatch loop's own
+            // timer now, host-side with no box (docs/plans/one-identity-one-room.md).
+            // A room that wants periodic work says so with a recurring template.
+            if w.get("heartbeat").is_some() {
                 errors.push(format!(
-                    "{name}: heartbeat must be an interval (\"every 30m\") or \"off\", not \"{heartbeat}\""
+                    "{name}: `heartbeat` is retired — the host tick replaced it. \
+                     For periodic work in this room, add a recurring template to \
+                     its task partition instead."
                 ));
             }
-            heartbeats.insert(name.clone(), heartbeat);
             if let Some(b) = w.get("budget") {
                 for l in array(b, "limit") {
                     limits.push(with_scope(l, &scope));
@@ -546,25 +540,11 @@ pub fn load() -> Result<Loaded, Vec<String>> {
             // inbound edges uses. Two listeners on one credential would
             // double-file every message, so that is a validation error, not a
             // runtime surprise.
-            for platform in ["discord", "slack"] {
-                if let Some(credential) = w
-                    .get("channels")
-                    .and_then(|c| c.get(platform))
-                    .and_then(|v| v.as_str())
-                {
-                    if let Some((taken, _, _)) = listeners.iter().find(|(_, _, c)| c == credential)
-                    {
-                        errors.push(format!(
-                            "workers {taken} and {name} both listen with credential \"{credential}\" — one bot cannot serve two listeners"
-                        ));
-                    } else {
-                        listeners.push((
-                            name.clone(),
-                            platform.to_string(),
-                            credential.to_string(),
-                        ));
-                    }
-                }
+            if w.get("channels").is_some() {
+                errors.push(format!(
+                    "{name}: [channels] moved to the connection — declare the bot with \
+                     a [listen] block on its connection file, not on a channel"
+                ));
             }
         }
     }
@@ -664,6 +644,23 @@ pub fn load() -> Result<Loaded, Vec<String>> {
                 connection_rules.extend(rules);
                 exposes.extend(connection_exposes);
                 warnings.extend(warning);
+                // A bot is declared on its own connection now: one deployment,
+                // one identity, so a listener needs no worker to belong to —
+                // each inbound message resolves to the channel its surface
+                // belongs to.
+                if v.get("listen")
+                    .is_some_and(|l| l.as_bool().unwrap_or(true) || l.as_table().is_some())
+                {
+                    let platform = connection.provider.clone();
+                    match listeners.iter().find(|(_, p, _)| *p == platform) {
+                        Some((_, _, taken)) => errors.push(format!(
+                            "connections \"{taken}\" and \"{}\" both declare a {platform} \
+                             listener — one deployment is one bot per platform",
+                            connection.name
+                        )),
+                        None => listeners.push((String::new(), platform, connection.name.clone())),
+                    }
+                }
                 connections.push(connection);
             }
             Err(mut e) => errors.append(&mut e),
@@ -704,7 +701,6 @@ pub fn load() -> Result<Loaded, Vec<String>> {
         policy,
         budget,
         actions,
-        heartbeats,
         context: CompiledContextPolicy {
             default: default_context,
             workers: worker_context,

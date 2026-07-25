@@ -64,8 +64,11 @@ impl Gate {
 
 // Gates live under their worker's subtree; scans walk every worker. A worker
 // handle may be a bare name or a subject — paths normalizes.
+/// Every channel subtree — gates live in the room that filed them now
+/// (docs/plans/one-identity-one-room.md). Surface records with no `gates/`
+/// simply contribute nothing.
 fn worker_dirs() -> Vec<PathBuf> {
-    std::fs::read_dir(paths::workers_data_dir())
+    std::fs::read_dir(paths::channels_dir())
         .into_iter()
         .flatten()
         .flatten()

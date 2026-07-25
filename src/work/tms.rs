@@ -950,8 +950,11 @@ pub fn finish_with(
 
 // ── reads (compat surface for CLI, slash, runlog, status) ─────────────────────
 
+/// Every room with a footprint on disk. The channel is the partition now,
+/// so this walks `data/channels/` — a surface record with no tasks simply
+/// loads an empty partition.
 fn worker_names() -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(paths::workers_data_dir())
+    let mut names: Vec<String> = std::fs::read_dir(paths::channels_dir())
         .into_iter()
         .flatten()
         .flatten()
@@ -1200,74 +1203,31 @@ fn run_recurrence(worker: &str, p: &mut Partition, now_str: &str, now: i64) -> b
     changed
 }
 
-pub const HEARTBEAT_PROMPT: &str =
-    "Heartbeat: read your tasks file and your recent conversations' asks. \
-Reshape the task list if your purpose needs it (set_tasks); do any small due work directly; \
-exit immediately if nothing needs doing.";
-
-/// Keep the system heartbeat template in line with config (`heartbeat = \"30m\"`
-/// in worker.toml, default 30m, \"off\" disables). Host-owned; set_tasks
-/// cannot touch it. A worker absent from config (a data-dir leftover) gets
-/// none — it could not run the spawned tasks anyway.
-fn ensure_heartbeat(worker: &str, p: &mut Partition, interval: Option<&str>) -> bool {
-    let id = "r-heartbeat";
-    let want = match interval {
-        None | Some("off") => None,
-        Some(s) => Some(s.to_string()),
-    };
-    let existing = p.recurring.iter().position(|r| r.id == id);
-    match (want, existing) {
-        (None, Some(i)) => {
-            p.recurring.remove(i);
-            true
-        }
-        (None, None) => false,
-        (Some(schedule), existing) => {
-            let tpl = Recurring {
-                id: id.into(),
-                worker: worker.to_string(),
-                prompt: HEARTBEAT_PROMPT.into(),
-                schedule,
-                window: None,
-                spawn_policy: "skip-if-previous-open".into(),
-                standing: "proactive".into(),
-                ceiling_min: 10.0,
-                tags: Tags::default(),
-                context: Value::Null,
-                system: true,
-            };
-            match existing {
-                Some(i) if p.recurring[i] == tpl => false,
-                Some(i) => {
-                    p.recurring[i] = tpl;
-                    true
-                }
-                None => {
-                    p.recurring.push(tpl);
-                    true
-                }
-            }
-        }
-    }
-}
-
 pub struct DueWorker {
     pub worker: String,
     pub claimable: Vec<Task>,
 }
 
-/// The supervisor's whole view of the world, evaluated per tick: keep each
-/// worker's heartbeat template honest, spawn due recurrences, and return the
-/// claimable sets (owner standing first). Budgets and the cap are the
-/// supervisor's business, not ours.
-pub fn due(heartbeats: &HashMap<String, String>) -> Vec<DueWorker> {
+/// The supervisor's whole view of the world, evaluated per tick: spawn due
+/// recurrences and return the claimable sets (owner standing first). Budgets
+/// and the cap are the supervisor's business, not ours.
+///
+/// This *is* the heartbeat now. It used to be an LLM run per worker — a
+/// host-owned `r-heartbeat` template that woke a box every 30 minutes to
+/// curate its own task list. With one mind per room that would multiply by
+/// the room count: six rooms, six wakes, forever, mostly to find nothing to
+/// do. The pulse survives as what it always physically was — the dispatch
+/// loop's timer, host-side, no box and no tokens — and a room that wants
+/// periodic work says so with an ordinary recurring template, visible to it
+/// in `self/schedule.json`.
+pub fn due(channels: &[String]) -> Vec<DueWorker> {
     let now_str = now_rfc3339();
     let now = now_ms();
     let mut out = Vec::new();
     let mut workers = worker_names();
-    for w in heartbeats.keys() {
-        if !workers.contains(w) {
-            workers.push(w.clone());
+    for c in channels {
+        if !workers.contains(c) {
+            workers.push(c.clone());
         }
     }
     for worker in workers {
@@ -1281,11 +1241,8 @@ pub fn due(heartbeats: &HashMap<String, String>) -> Vec<DueWorker> {
             }
         };
         let mut p = load(&worker);
-        let mut changed =
-            ensure_heartbeat(&worker, &mut p, heartbeats.get(&worker).map(|s| s.as_str()));
-        changed |= run_recurrence(&worker, &mut p, &now_str, now);
-        if changed {
-            let _ = save(&worker, &mut p, "recurrence + heartbeat");
+        if run_recurrence(&worker, &mut p, &now_str, now) {
+            let _ = save(&worker, &mut p, "recurrence");
         }
         let claimable = claimable(&p, &now_str);
         if !claimable.is_empty() {
@@ -1714,44 +1671,55 @@ mod tests {
         }
     }
 
+    /// What replaced the host-owned heartbeat: a room authors its own
+    /// periodic work as an ordinary recurring template. The pulse that runs
+    /// it is the dispatch loop's timer — host-side, no box, no tokens — so
+    /// six rooms cost six templates, not six wake-ups an hour.
     #[test]
-    fn system_heartbeat_is_untouchable_and_spawns() {
+    fn a_rooms_own_recurring_template_spawns_and_skips_while_open() {
         let _dir = sandbox();
-        let mut hb = HashMap::new();
-        hb.insert("w5".to_string(), "every 30m".to_string());
-        // first due(): template adopted, cursor set, nothing claimable yet
-        assert!(due(&hb).is_empty());
+        let channels = vec!["w5".to_string()];
+        let tpl = Recurring {
+            id: "r-curate".into(),
+            worker: "w5".into(),
+            prompt: "check the queue".into(),
+            schedule: "every 30m".into(),
+            window: None,
+            spawn_policy: "skip-if-previous-open".into(),
+            standing: "proactive".into(),
+            ceiling_min: 10.0,
+            tags: Tags::default(),
+            context: Value::Null,
+            system: false,
+        };
         let p = load("w5");
-        assert!(p
-            .recurring
-            .iter()
-            .any(|r| r.id == "r-heartbeat" && r.system));
+        set_tasks("w5", p.version, vec![], vec![tpl], &ctx("host-op", None)).unwrap();
 
-        // agent cannot remove it
-        let err = set_tasks("w5", p.version, vec![], vec![], &ctx("host-op", None)).unwrap_err();
-        assert!(err.reason.contains("system-owned"), "{}", err.reason);
+        // First tick adopts the template and sets its cursor; nothing is due yet.
+        assert!(due(&channels).is_empty());
 
-        // rewind the cursor → the next due() spawns a heartbeat child
+        // Rewind the cursor → the next tick spawns a child.
         let mut cursors = load_cursors();
         for v in cursors.values_mut() {
             *v -= 3_600_000;
         }
         save_cursors(&cursors);
-        let due_now = due(&hb);
+        let due_now = due(&channels);
         assert_eq!(due_now.len(), 1);
         assert_eq!(due_now[0].claimable[0].created_by, "recurrence");
         assert_eq!(
             due_now[0].claimable[0].recurring_id.as_deref(),
-            Some("r-heartbeat")
+            Some("r-curate")
         );
 
-        // skip-if-previous-open: rewinding again spawns nothing while the child is live
+        // skip-if-previous-open: rewinding again spawns nothing while the
+        // first child is still live.
         let mut cursors = load_cursors();
         for v in cursors.values_mut() {
             *v -= 3_600_000;
         }
         save_cursors(&cursors);
-        let again = due(&hb);
+        let again = due(&channels);
         assert_eq!(again[0].claimable.len(), 1);
     }
 

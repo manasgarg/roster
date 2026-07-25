@@ -70,7 +70,7 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
         // due(); what comes back is eligibility, owner standing first. While
         // holding, skip claiming only — in-flight boxes still join below.
         let mut idle = true;
-        'workers: for due in tms::due(&config.heartbeats) {
+        'workers: for due in tms::due(&config.workers) {
             if !creds_ok {
                 break;
             }

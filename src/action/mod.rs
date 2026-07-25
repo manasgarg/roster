@@ -982,14 +982,16 @@ async fn exec_discord(worker: &str, payload: &Value) -> Result<Value, String> {
 /// The vault credential behind this worker's channel binding for a platform
 /// ([channels] in its worker.toml, via the listener plan), falling back to
 /// the platform's default name for deployments with no binding.
-fn channel_credential_name(worker: &str, platform: &str) -> String {
-    let short = crate::paths::short_worker(worker).to_string();
+/// Which vault credential speaks on a platform. One deployment is one
+/// identity, so there is one bot per platform — the caller's channel does not
+/// enter into it (docs/plans/one-identity-one-room.md).
+fn channel_credential_name(_worker: &str, platform: &str) -> String {
     crate::config::snapshot()
         .ok()
         .and_then(|c| {
             c.listeners
                 .iter()
-                .find(|(w, p, _)| *w == short && *p == platform)
+                .find(|(_, p, _)| *p == platform)
                 .map(|(_, _, credential)| credential.clone())
         })
         .unwrap_or_else(|| platform.to_string())
@@ -1241,11 +1243,12 @@ mod tests {
     }
 
     #[test]
-    fn channel_credential_resolves_the_workers_own_binding() {
+    fn channel_credential_resolves_the_deployments_bot() {
         let _sb = sandbox();
+        std::fs::create_dir_all(crate::paths::connections_dir()).unwrap();
         std::fs::write(
-            crate::paths::worker_dir("dobby").join("worker.toml"),
-            "name = \"dobby\"\n[channels]\ndiscord = \"discord-dobby\"\n",
+            crate::paths::connections_dir().join("discord-dobby.toml"),
+            "provider = \"discord\"\nenv = \"DISCORD_TOKEN\"\nhosts = [\"discord.com\"]\nlisten = true\n",
         )
         .unwrap();
         assert_eq!(

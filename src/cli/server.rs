@@ -259,14 +259,13 @@ pub fn validate() -> Result<(), BErr> {
     match crate::config::load() {
         Ok(c) => {
             println!(
-                "config valid: {} worker(s) [{}], {} grant(s), {} action(s), {} trust rule(s), {} limit(s), {} heartbeat(s), {} listener(s), {} exposure(s)",
+                "config valid: {} worker(s) [{}], {} grant(s), {} action(s), {} trust rule(s), {} limit(s), {} listener(s), {} exposure(s)",
                 c.workers.len(),
                 c.workers.join(", "),
                 c.policy.rules.len(),
                 c.actions.actions.len(),
                 c.actions.trust.len(),
                 c.budget.limits.len(),
-                c.heartbeats.len(),
                 c.listeners.len(),
                 c.exposes.len(),
             );

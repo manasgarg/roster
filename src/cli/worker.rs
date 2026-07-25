@@ -86,14 +86,14 @@ pub fn ls(json: bool) -> Result<(), BErr> {
 
 pub fn show(name: &str, json: bool) -> Result<(), BErr> {
     crate::worker::require_worker(name)?;
-    // If config doesn't parse, load_budget/load_action_policy/heartbeat all fall
+    // If config doesn't parse, load_budget/load_action_policy all fall
     // back to defaults — "no limits", "every 30m", "no grants" — which would
     // read as fact. Warn loudly and fail the command so an audit can't be misled.
     let bad_config = match crate::config::snapshot() {
         Ok(_) => false,
         Err(e) => {
             eprintln!(
-                "warning: configuration does not parse — the budget, heartbeat, and trust shown \
+                "warning: configuration does not parse — the budget and trust shown \
                  below are DEFAULTS, not your configured values:\n{e}\n"
             );
             true
@@ -115,10 +115,6 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
         .into_iter()
         .filter(|g| g.state == "pending")
         .collect();
-    let heartbeat = crate::config::snapshot()
-        .ok()
-        .and_then(|c| c.heartbeats.get(name).cloned())
-        .unwrap_or_else(|| "every 30m".into());
     let counts = queue_counts(name);
     let knowledge = crate::worker::knowledge::repo_path(name).ok();
 
@@ -131,7 +127,6 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
             "budget": balances.iter().map(|(l, used)| serde_json::json!({
                 "currency": l.currency, "window": l.window.label(), "used": used, "max": l.max, "scope": l.scope,
             })).collect::<Vec<_>>(),
-            "heartbeat": heartbeat,
             "knowledge": knowledge.as_ref().map(|p| p.display().to_string()),
             "knowledge_head": knowledge_head(name),
         });
@@ -179,7 +174,6 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
             );
         }
     }
-    println!("heartbeat {heartbeat}");
     if let Some(repo) = knowledge {
         println!(
             "knowledge {}  @ {}",

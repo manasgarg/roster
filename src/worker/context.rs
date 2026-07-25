@@ -1537,13 +1537,16 @@ mod tests {
         let config = dir.path().join("config");
         std::fs::create_dir_all(config.join("connections")).unwrap();
         std::fs::create_dir_all(config.join("workers/dobby")).unwrap();
+        // A channel is the governed subject now; the identity is the
+        // deployment's, one file for every room.
+        std::fs::create_dir_all(config.join("channels/dobby")).unwrap();
         std::fs::write(
-            config.join("workers/dobby/worker.toml"),
-            "name = \"dobby\"\n",
+            config.join("channels/dobby/channel.toml"),
+            "slug = \"dobby\"\n",
         )
         .unwrap();
         std::fs::write(
-            config.join("workers/dobby/identity.md"),
+            config.join("identity.md"),
             "You are dobby, a test worker.\n",
         )
         .unwrap();

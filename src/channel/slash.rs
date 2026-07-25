@@ -292,6 +292,14 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
+            // The identity is the deployment's — one file, answering on every
+            // surface — so approving a rewrite of it reaches far outside the
+            // room the approver is trusted in. `/identity show` already needs
+            // admin; approving a change to it cannot need less.
+            if rank < 2 && crate::action::gate::load(&id).is_some_and(|g| g.executor == "identity")
+            {
+                return denied("server admins (an identity change is deployment-wide)");
+            }
             match crate::action::execute_gate(&id, caller, None).await {
                 Ok(g) => format!("Approved `{}` ({}).", g.id, g.intent),
                 Err(e) => format!("Could not approve `{id}`: {e}"),
@@ -672,6 +680,59 @@ mod tests {
         assert!(complete("hello /wor", 10, "w").1.is_empty());
         // beyond the last argument → nothing
         assert!(complete("/gates ls extra ", 16, "w").1.is_empty());
+    }
+
+    /// An identity gate rewrites `config/identity.md`, which answers on every
+    /// surface this deployment speaks through. Trust is earned per room, so a
+    /// participant trusted in one room must not be able to rewrite who the
+    /// deployment is everywhere else — `/identity show` already needs admin.
+    #[test]
+    fn a_trusted_participant_cannot_approve_an_identity_change() {
+        // Sync test + block_on: the env guard must outlive every call, and
+        // holding a MutexGuard across an await is a lint (and a deadlock
+        // waiting to happen).
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        let pending = |id: &str, intent: &str, executor: &str| crate::action::gate::Gate {
+            id: id.into(),
+            worker: "ops".into(),
+            intent: intent.into(),
+            executor: executor.into(),
+            payload: serde_json::json!({}),
+            rationale: String::new(),
+            run_id: String::new(),
+            task_id: String::new(),
+            state: "pending".into(),
+            filed_at: "2026-07-25T00:00:00Z".into(),
+            decided_by: None,
+            decided_at: None,
+            decision_note: None,
+            executed_at: None,
+            result: None,
+            error: None,
+        };
+        crate::action::gate::save(&pending("g-identity", "identity", "identity")).unwrap();
+        crate::action::gate::save(&pending("g-email", "email-send", "email")).unwrap();
+
+        let ctx = RunContext::clean();
+        let call = parse("/approvals approve g-identity").unwrap();
+        let out = rt.block_on(run("ops", &call, "ops", &ctx, "trusted", "discord:jane"));
+        assert!(out.contains("Not permitted"), "{out}");
+        assert!(out.contains("deployment-wide"), "{out}");
+
+        // This narrows one executor, not the whole desk: a trusted
+        // participant still reaches every other gate in their room.
+        let call = parse("/approvals approve g-email").unwrap();
+        let out = rt.block_on(run("ops", &call, "ops", &ctx, "trusted", "discord:jane"));
+        assert!(!out.contains("Not permitted"), "{out}");
     }
 
     #[test]

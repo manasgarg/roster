@@ -51,14 +51,14 @@ judge is the security floor; budgets are an opt-in ceiling).
 Off by default, and the default is load-bearing: a bot sees every room it was
 invited to — including Discord *categories* that carry no conversation at all
 — and each channel is a whole mind with a store, a task partition and a
-snapshot rotation. Rooms are added deliberately:
+snapshot rotation. The authored counterpart is one command:
 
 ```bash
 roster channel add ops 1451951375079
 ```
 
 Opting in is cheap; opting out after fifty rooms have been minted is not.
-With it off, silence from a room is policy rather than a fault.
+`roster channel ls` prints the current setting under the listing.
 
 ### `[[grant]]` — egress rules
 
@@ -242,7 +242,8 @@ stem is the vault credential name.
 | key | required | meaning |
 |---|---|---|
 | `provider` | yes | registry entry (login flow + inject template), or any name if inline inject is given |
-| `[grant.<worker>]` | no | availability edge, one per worker (`[grant.org]` = fleet-wide); its keys scope the edge to provider dimensions. None = connected, granted to no one. Legacy `workers = ["dobby"]` / `scope = "org"` + `[restrict]` still parse as identical edges |
+| `[grant.<slug>]` | no | availability edge, one per channel (`[grant.org]` = deployment-wide); its keys scope the edge to provider dimensions. None = connected, granted to no one. Legacy `workers = […]` / `scope = "org"` + `[restrict]` still parse as identical edges |
+| `listen` | no | `listen = true` (or a `[listen]` table) starts this platform's listener at `server start`, using this file's credential. One deployment is one bot per platform: two connections declaring a listener for the same platform is a config error |
 | `hosts` | yes | allowed hostnames |
 | `methods` | no (default `["*"]` — all) | allowed HTTP methods; list verbs (e.g. `["GET"]`) to narrow the grant |
 | `env` | yes | the sentinel env var the box sees |

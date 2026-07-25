@@ -4,8 +4,7 @@
 //!
 //!   roster server …       the owned machinery: daemon, config, desk, run log
 //!   roster connection …   the org's relationships with external services
-//!   roster worker …       the governed identities: lifecycle, trust, work, sessions
-//!   roster channel …      the conversations the workers serve: trust, settings
+//!   roster channel …      the rooms it serves — each one a mind: work, trust, store
 
 mod action;
 mod channel;
@@ -59,24 +58,23 @@ enum Cmd {
     },
     #[command(subcommand, hide = true)]
     Credential(CredentialCmd),
-    /// The governed identities: lifecycle, trust, work (bare: ls)
-    #[command(
-        after_help = "glossary: standing marks whose work a task is (owner: always runs; proactive: \
-                      paced by budgets); a box is the sandboxed container one session runs in; a \
-                      gate is a proposed action awaiting your approval; the store is the worker's \
-                      durable directory; a gated repo lands changes through a validated push"
-    )]
+    /// The pre-channel spelling — every verb points at its `roster channel` form
+    #[command(hide = true)]
     Worker {
         #[command(subcommand)]
         cmd: Option<WorkerCmd>,
     },
-    /// Conversations the workers serve: trust designation, response mode (bare: ls)
+    /// The rooms this deployment serves — each one a mind (bare: ls)
     #[command(
-        after_help = "glossary: a surface is a platform-native place the worker exists — a Discord \
-                      channel, a Slack DM, your terminal; a channel is the conversation roster \
-                      keeps for it: history, purpose, trust, settings. Trusting a channel lets its \
-                      participants administer (approve gates, edit purpose) and sends replies \
-                      without gating"
+        after_help = "glossary: a surface is a platform-native place this deployment exists — a \
+                      Discord channel, a Slack DM, your terminal; a channel is the mind roster \
+                      keeps for it: its history, purpose, trust, store, queue, memory and \
+                      knowledge. Trusting a channel lets its participants administer (approve \
+                      gates, edit purpose) and sends replies without gating — `actions` is the \
+                      separate per-action trust ladder. Standing marks whose work a task is \
+                      (owner: always runs; proactive: paced by budgets); a box is the sandboxed \
+                      container one session runs in; a gate is a proposed action awaiting your \
+                      approval; a gated repo lands changes through a validated push"
     )]
     Channel {
         #[command(subcommand)]
@@ -227,6 +225,49 @@ enum ChannelCmd {
     Unlink {
         /// The surface id to unlink
         surface_id: String,
+    },
+    /// One governed session in this room, now, bypassing the queue
+    Run {
+        /// The channel to run in
+        channel_id: String,
+        /// Wall-clock ceiling in minutes
+        #[arg(long, default_value_t = 30.0)]
+        ceiling: f64,
+        /// The prompt (bare words are joined)
+        #[arg(required = true, value_name = "PROMPT")]
+        prompt: Vec<String>,
+    },
+    /// Its durable work: add, relay, ls, show, requeue (bare: ls)
+    Task {
+        #[command(subcommand)]
+        cmd: Option<TaskCmd>,
+    },
+    /// Per-action trust: grants, earned history, promotion rules
+    ///
+    /// Not `trust` — that is the channel's security designation. This is the
+    /// ladder an action climbs by being approved.
+    Actions {
+        /// The channel's name
+        channel_id: String,
+        /// Machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the knowledge repo path (then use git)
+    Knowledge {
+        /// The channel's name
+        channel_id: String,
+    },
+    /// Restore this room's store from a snapshot (default: the newest)
+    Restore {
+        /// The channel's name
+        channel_id: String,
+        /// Snapshot name (see --list); omit for the newest
+        #[arg(long)]
+        from: Option<String>,
+        /// List available snapshots and exit
+        #[arg(long)]
+        list: bool,
     },
     /// Delete a channel: drop its settings, archive its history and stores
     Rm {
@@ -562,7 +603,7 @@ async fn main() {
                 }
                 Some(ApprovalsCmd::Deny { id, note }) => cli::approvals::deny(&id, note.as_deref()),
             },
-            Some(ServerCmd::Channel { cmd }) => run_channel_cmd(cmd),
+            Some(ServerCmd::Channel { cmd }) => run_channel_cmd(cmd).await,
             Some(ServerCmd::Runs { cmd }) => match cmd {
                 None => cli::runs::ls(None, 20, false),
                 Some(RunsCmd::Ls {
@@ -645,7 +686,7 @@ async fn main() {
                 Err("`roster credential ls` has retired — run: roster connection ls".into())
             }
         },
-        Cmd::Channel { cmd } => run_channel_cmd(cmd),
+        Cmd::Channel { cmd } => run_channel_cmd(cmd).await,
         Cmd::Talk { name, idle } => match name {
             Some(name) => run::session::talk(&name, idle).await,
             None => talk_bare(idle).await,
@@ -655,44 +696,38 @@ async fn main() {
             clap_complete::generate(shell, &mut Cli::command(), "roster", &mut std::io::stdout());
             Ok(())
         }
-        Cmd::Worker { cmd } => match cmd {
-            None => cli::worker::ls(false),
-            Some(WorkerCmd::Add { name }) => cli::create::run(&name),
-            Some(WorkerCmd::Ls { json }) => cli::worker::ls(json),
-            Some(WorkerCmd::Show { name, json }) => cli::worker::show(&name, json),
-            Some(WorkerCmd::Trust { name, json }) => cli::worker::trust(&name, json),
-            Some(WorkerCmd::Run {
-                name,
-                ceiling,
-                prompt,
-            }) => run::boxed::run_once(&name, ceiling, prompt.join(" ")).await,
-            Some(WorkerCmd::Rm { name, yes }) => cli::worker::rm(&name, yes),
-            Some(WorkerCmd::Chat { name, idle }) => run::session::chat(&name, idle).await,
-            Some(WorkerCmd::Task { cmd }) => match cmd {
-                None => cli::task::ls(None, false),
-                Some(TaskCmd::Add {
-                    worker,
-                    ceiling,
-                    proactive,
-                    prompt,
-                }) => cli::task::add(&worker, ceiling, proactive, prompt.join(" ")),
-                Some(TaskCmd::Relay {
-                    worker,
-                    from,
-                    message,
-                }) => channel::relay::run(&worker, from.as_deref(), message.join(" ")),
-                Some(TaskCmd::Ls { worker, json }) => cli::task::ls(worker.as_deref(), json),
-                Some(TaskCmd::Show { id }) => cli::task::show(&id),
-                Some(TaskCmd::Requeue { id }) => cli::task::requeue(&id),
-            },
-            Some(WorkerCmd::Knowledge { name }) => cli::knowledge::run(&name),
-            Some(WorkerCmd::Restore {
-                name,
-                from,
-                channel,
-                list,
-            }) => cli::worker::restore(&name, from.as_deref(), channel.as_deref(), list),
-        },
+        // The worker noun is retired: a channel is a mind now, so every one
+        // of these verbs is about a room. Point, never half-work — a command
+        // that silently did something slightly different would be worse than
+        // one that does nothing.
+        Cmd::Worker { cmd } => {
+            let (was, now) = match &cmd {
+                None | Some(WorkerCmd::Ls { .. }) => ("worker ls", "roster channel ls"),
+                Some(WorkerCmd::Add { .. }) => (
+                    "worker add",
+                    "roster channel add <name> <surface-id>  (you add a room, not a colleague)",
+                ),
+                Some(WorkerCmd::Show { .. }) => ("worker show", "roster channel show <channel>"),
+                Some(WorkerCmd::Trust { .. }) => (
+                    "worker trust",
+                    "roster channel actions <channel>  (`channel trust` is the security designation)",
+                ),
+                Some(WorkerCmd::Run { .. }) => ("worker run", "roster channel run <channel> \"…\""),
+                Some(WorkerCmd::Rm { .. }) => ("worker rm", "roster channel rm <channel>"),
+                Some(WorkerCmd::Chat { .. }) => (
+                    "worker chat",
+                    "roster talk  (a session with no room cannot exist — the room is the mind)",
+                ),
+                Some(WorkerCmd::Task { .. }) => ("worker task", "roster channel task …"),
+                Some(WorkerCmd::Knowledge { .. }) => {
+                    ("worker knowledge", "roster channel knowledge <channel>")
+                }
+                Some(WorkerCmd::Restore { .. }) => {
+                    ("worker restore", "roster channel restore <channel>")
+                }
+            };
+            Err(format!("`roster {was}` is retired — use: {now}").into())
+        }
     };
 
     if let Err(e) = result {
@@ -706,7 +741,27 @@ async fn main() {
 /// talk help and who is available.
 /// One handler for both spellings: `roster channel …` (the noun's home) and
 /// `roster server channel …` (the pre-promotion path, kept as an alias).
-fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Error>> {
+fn run_task_cmd(cmd: Option<TaskCmd>) -> Result<(), Box<dyn std::error::Error>> {
+    match cmd {
+        None => cli::task::ls(None, false),
+        Some(TaskCmd::Add {
+            worker,
+            ceiling,
+            proactive,
+            prompt,
+        }) => cli::task::add(&worker, ceiling, proactive, prompt.join(" ")),
+        Some(TaskCmd::Relay {
+            worker,
+            from,
+            message,
+        }) => channel::relay::run(&worker, from.as_deref(), message.join(" ")),
+        Some(TaskCmd::Ls { worker, json }) => cli::task::ls(worker.as_deref(), json),
+        Some(TaskCmd::Show { id }) => cli::task::show(&id),
+        Some(TaskCmd::Requeue { id }) => cli::task::requeue(&id),
+    }
+}
+
+async fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         None => cli::channel::ls(false),
         Some(ChannelCmd::Add { slug, surface_id }) => cli::channel::add(&slug, &surface_id),
@@ -724,6 +779,19 @@ fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Er
         },
         Some(ChannelCmd::Link { name, surfaces }) => cli::channel::link(&name, &surfaces),
         Some(ChannelCmd::Unlink { surface_id }) => cli::channel::unlink(&surface_id),
+        Some(ChannelCmd::Run {
+            channel_id,
+            ceiling,
+            prompt,
+        }) => run::boxed::run_once(&channel_id, ceiling, prompt.join(" ")).await,
+        Some(ChannelCmd::Task { cmd }) => run_task_cmd(cmd),
+        Some(ChannelCmd::Actions { channel_id, json }) => cli::worker::trust(&channel_id, json),
+        Some(ChannelCmd::Knowledge { channel_id }) => cli::knowledge::run(&channel_id),
+        Some(ChannelCmd::Restore {
+            channel_id,
+            from,
+            list,
+        }) => cli::worker::restore(&channel_id, from.as_deref(), None, list),
         Some(ChannelCmd::Rm { channel_id, yes }) => cli::channel::rm(&channel_id, yes),
     }
 }

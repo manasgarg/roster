@@ -82,9 +82,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<ChannelCmd>,
     },
-    /// Talk with a worker right here in the terminal — a trusted chat channel
+    /// Talk in a room right here in the terminal — a trusted chat channel
     Talk {
-        /// The worker to talk to (omit: list workers, or create "elf" on first run)
+        /// A channel to talk in (omit: your own terminal room)
         name: Option<String>,
         /// Wind a quiet session down after this many seconds (the
         /// conversation stays open; your next message wakes a fresh one)
@@ -728,25 +728,11 @@ fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Er
     }
 }
 
+/// Bare `roster talk` opens the operator's own terminal room. There is one
+/// identity per deployment, so there is nobody to choose between — the only
+/// question is which room, and your shell is a room of its own.
 async fn talk_bare(idle: u64) -> Result<(), Box<dyn std::error::Error>> {
-    let workers = worker::names();
-    if workers.is_empty() {
-        eprintln!("no workers yet — creating one named \"elf\"");
-        cli::create::run("elf")?;
-        return run::session::talk("elf", idle).await;
-    }
-    use clap::CommandFactory;
-    Cli::command()
-        .find_subcommand("talk")
-        .expect("talk subcommand exists")
-        .clone()
-        .bin_name("roster talk")
-        .print_help()?;
-    println!("\nworkers:");
-    for name in workers {
-        println!("  {name}");
-    }
-    Ok(())
+    run::session::talk("", idle).await
 }
 
 /// Where each pre-clap command lives now. Kept until the muscle memory fades.

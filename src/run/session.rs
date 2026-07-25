@@ -278,12 +278,42 @@ fn spawn_session(
 /// the operator is mid-typing. `/…` lines are the same slash commands as
 /// the chat channels (channel::slash), answered by the host, never sent to
 /// the model.
+/// Which room is *this operator's* terminal.
+///
+/// `term-<user>` if it exists, otherwise the one terminal room this user
+/// already has — a deployment that predates the single identity has rooms
+/// named `term-<user>-<worker>`, and minting an empty one beside a room
+/// holding the whole conversation would be continuity thrown away over a
+/// naming convention. Ambiguity (several) falls back to the plain name.
+fn operator_room(user: &str) -> String {
+    let plain = format!("term-{user}");
+    let known = crate::worker::names();
+    if known.contains(&plain) {
+        return plain;
+    }
+    let prefix = format!("term-{user}-");
+    let mut mine = known.iter().filter(|c| c.starts_with(&prefix));
+    match (mine.next(), mine.next()) {
+        (Some(only), None) => only.clone(),
+        _ => plain,
+    }
+}
+
 pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
     let interactive = unsafe { libc::isatty(libc::STDIN_FILENO) } == 1;
     ensure_server(interactive).await?;
     let user = std::env::var("USER").unwrap_or_else(|_| "operator".into());
-    let channel_id = format!("term-{user}-{worker}");
+    // You talk *in* a room, not *to* somebody: a channel is a mind, so a
+    // named one is entered directly and its own history, store and memory
+    // are what the session carries. With no name, the operator's own
+    // terminal room is the room.
+    let channel_id = match worker.is_empty() {
+        true => operator_room(&user),
+        false => {
+            crate::worker::require_worker(worker)?;
+            worker.to_string()
+        }
+    };
     // The operator's own shell is trusted like a DM (1:1, sought-out).
     if let Err(e) = crate::channel::discord::set_channel_trust(&channel_id, true) {
         eprintln!("talk: could not mark {channel_id} trusted: {e}");

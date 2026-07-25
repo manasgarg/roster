@@ -1,29 +1,34 @@
 # Work: the task management system
 
-All work a worker does is a **task** in its partition of the task management
-system (TMS) — one document per worker (`data/workers/<name>/tasks/
+All work is a **task** in some channel's partition of the task management
+system (TMS) — one document per channel (`data/channels/<slug>/tasks/
 tasks.json`) holding pending tasks and recurring templates, plus an
-append-only journal of everything finished. The dispatch loop inside
-`roster server start` is a dumb executor over it: each tick it asks the TMS
-who is due and runs one governed box per claimable task. Nothing works
-inline, and the TMS is the only path into a container. (Chat conversations
-take a warm shortcut — see [channels.md](channels.md) — but everything else
-is a task.)
+append-only journal of everything finished. Every task belongs to a room,
+because every mind is a room. The dispatch loop inside `roster server start`
+is a dumb executor over it: each tick it asks the TMS who is due and runs one
+governed box per claimable task. Nothing works inline, and the TMS is the
+only path into a container. (Chat conversations take a warm shortcut — see
+[channels.md](channels.md) — but everything else is a task.)
+
+**The tick is the pulse.** There is no scheduled wake-up run: the dispatch
+loop's own timer is host-side, costs no box and no tokens, and a channel that
+wants periodic work says so with an ordinary recurring template it can see in
+`self/schedule.json`. One mind per room is only affordable because the pulse
+does not multiply with the rooms.
 
 ## How work arrives
 
-- **You file it**: `roster worker task add dobby "…"`. Owner-standing work
+- **You file it**: `roster channel task add ops "…"`. Owner-standing work
   always runs, budget or no budget.
-- **The heartbeat fires.** Every worker has a system recurring template —
-  on by default, tuned with `heartbeat = "30m"` in its spec (`"off"`
-  disables) — that wakes it to curate its task list and do what's due.
 - **A recurring template fires.** Templates live in the partition itself
-  (5-field cron, host-local time, optional window) and spawn ordinary
-  pending tasks. The worker creates and retires its own via `set_tasks`;
-  cursors persist, so a restart neither double-fires nor silently skips.
+  (5-field cron or an interval, host-local time, optional window) and spawn
+  ordinary pending tasks. The worker creates and retires its own via
+  `set_tasks`; cursors persist, so a restart neither double-fires nor
+  silently skips. This is how a room gets a cadence — a morning sweep of its
+  queue, a weekly digest — and each room chooses its own, or none.
 - **A message arrives.** Chat listeners file relay tasks framed as untrusted
   content — the message directs attention; it never commands (see
-  [channels.md](channels.md)). `roster worker task relay` does the same by
+  [channels.md](channels.md)). `roster channel task relay` does the same by
   hand.
 - **The worker files it.** The `file_task` action adds one task (optionally
   scheduled with `at`); the `set_tasks` action reshapes the whole partition
@@ -35,7 +40,7 @@ is a task.)
   resolution files a continuation task, and the next run starts briefed with
   the outcome.
 
-`roster worker run` is the one exception: a governed session right now,
+`roster channel run` is the one exception: a governed session right now,
 bypassing the TMS, for ad-hoc work and testing. Same box, same gateway,
 same rules.
 
@@ -53,7 +58,7 @@ pending → claimed → completed | failed | needs-review → journal
   last gate resolves, the task completes.
 - Over-budget proactive work is simply **late**: it stays claimable and
   runs when the window clears — there is no parked state.
-- **`roster worker task requeue`** puts a claimed (dead-box) or
+- **`roster channel task requeue`** puts a claimed (dead-box) or
   needs-review task back to `pending`. A completed, failed, or canceled
   task lives in the journal; requeueing it re-files the same task as
   `pending` — the natural retry after fixing what broke it (a missing
@@ -81,12 +86,12 @@ recurring templates, 15 for relays; override per task with `--ceiling`.
 
 ## The worker's own view
 
-Every run mounts the partition read-only at `$HOME/self/schedule.json`
-(`$ROSTER_TASKS_FILE`) — a live view the host rewrites on every change.
-The worker reads it freely; writes go through `set_tasks` with optimistic
-concurrency (send back the `version` you read; on conflict re-read and
-retry). The heartbeat template is `system: true` and host-owned — the one
-entry the worker cannot touch.
+Every run mounts its channel's partition read-only at
+`$HOME/self/schedule.json` (`$ROSTER_TASKS_FILE`) — a live view the host
+rewrites on every change. The worker reads it freely; writes go through
+`set_tasks` with optimistic concurrency (send back the `version` you read; on
+conflict re-read and retry). It sees one room's schedule, never the
+deployment's.
 
 ## Code tasks
 
@@ -101,7 +106,7 @@ holds a push credential either way.
 ## Reorganization tasks
 
 ```bash
-roster worker task add dobby "reorganize the knowledge repo around topics"
+roster channel task add ops "reorganize the knowledge repo around topics"
 ```
 
 Restructuring knowledge is an ordinary task now: every clean run gets its
@@ -115,20 +120,21 @@ record. Run ids are timestamps with a random suffix
 (`2026-07-10-21-51-17-a3b3`); any unique prefix works in commands.
 
 ```bash
-roster server runs ls --worker dobby
+roster server runs ls --worker ops
 roster server runs show 2026-07-10       # transcript, journal, knowledge
                                           # commits, files, how it ended
 roster server runs context <run>         # the exact compiled prompts
 roster server runs recall <run>          # why each memory was included
 ```
 
-Each worker mounts its own complete run history read-only at
-`$HOME/self/runs/` — transcripts, compiled prompts, outcomes, raw — so
-"what did I do last week" is a question a worker can answer itself.
+Records live per channel, under `state/runs/<slug>/`, and every run mounts
+its own channel's complete history read-only at `$HOME/self/runs/` —
+transcripts, compiled prompts, outcomes, raw. "What did I do last week" is a
+question the worker can answer itself, about this room and no other.
 
 A run record answers how the session ended (`done`, `ceiling`, `error`,
-`idle`), its knowledge access and what commit it pushed, what it
-proposed, and what everything cost. The per-worker journal threads the story
-across runs: what the box did, what was gated, who decided, what the
-executor reported. Nothing here is model-written; it's all computed from
-what actually happened.
+`idle`), what exposure it was born with, its knowledge access and what commit
+it pushed, what it proposed, and what everything cost. The channel's journal
+threads the story across runs: what the box did, what was gated, who decided,
+what the executor reported. Nothing here is model-written; it's all computed
+from what actually happened.

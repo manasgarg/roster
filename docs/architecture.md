@@ -92,7 +92,7 @@ deployment under its own `ROSTER_ROOT` — not a partition within this one.
 
 ## The life of a task
 
-1. **It gets filed.** By you (`roster worker task add`), by a recurring
+1. **It gets filed.** By you (`roster channel task add`), by a recurring
    template in the channel's task partition, by an inbound chat message
    (relayed as content, never as a command), by the worker itself
    (`file_task`), or as a continuation when a gate resolves.

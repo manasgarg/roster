@@ -180,6 +180,13 @@ pub fn show(channel_id: &str) -> Result<(), BErr> {
         "mode      {:<10} (all = every message wakes the worker; mention = @mention/DM only)",
         s.mode
     );
+    // A channel is a mind, so "show" owes the whole picture: its spec and
+    // identity, what it is holding in the queue and at the gate, what it has
+    // spent, and where its knowledge lives.
+    if configured {
+        println!();
+        crate::cli::worker::show(channel_id, false)?;
+    }
     Ok(())
 }
 
@@ -266,6 +273,35 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
         return Err(
             format!("no channel \"{channel_id}\" (known channels: roster channel ls)").into(),
         );
+    }
+
+    // Refuse while the room is mid-flight. A live task would come back to a
+    // partition that no longer exists, and a pending gate would resolve into
+    // one — both silent, both unrecoverable by the operator who typed this.
+    let live: Vec<String> = crate::work::tms::load(channel_id)
+        .tasks
+        .iter()
+        .filter(|t| t.live())
+        .map(|t| format!("{} ({})", t.id, t.state))
+        .collect();
+    if !live.is_empty() {
+        return Err(format!(
+            "{channel_id} still has live work: {} — let it finish or curate it first \
+             (roster channel task ls)",
+            live.join(", ")
+        )
+        .into());
+    }
+    let pending = crate::action::gate::for_worker(channel_id)
+        .iter()
+        .filter(|g| g.state == "pending")
+        .count();
+    if pending > 0 {
+        return Err(format!(
+            "{channel_id} has {pending} gate(s) awaiting approval — resolve them first \
+             (roster server approvals ls)"
+        )
+        .into());
     }
 
     let stamp: String = crate::util::now_rfc3339()

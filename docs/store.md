@@ -55,9 +55,9 @@ same disk, inside the data root. Disk loss remains what your backup of
 state is snapshotted before it is overwritten:
 
 ```bash
-roster worker restore discord-rototo-general --list     # available snapshots
-roster worker restore discord-rototo-general            # newest
-roster worker restore discord-rototo-general --from 20260719-104432.512
+roster channel restore discord-rototo-general --list     # available snapshots
+roster channel restore discord-rototo-general            # newest
+roster channel restore discord-rototo-general --from 20260719-104432.512
 ```
 
 ## Concurrency between instances
@@ -100,8 +100,8 @@ These ride the same snapshot rotation as the store (a reserved
 side:
 
 ```bash
-roster worker restore term-manas                 # the working store
-roster worker restore term-manas --channel manas # the conversation's space
+roster channel restore term-manas                 # the working store
+roster channel restore term-manas --channel manas # the conversation's space
 ```
 
 ## Other granted directories

@@ -121,7 +121,7 @@ access is decided here.
 Exposure has two values. A run is **clean** when no utterance, participant
 identifier, room history or room memory reached it — sessions and relays
 are never clean; recurring templates, `file_task` filings, operator filings
-and `roster worker run` are. Everything else is **conversation**, which is
+and `roster channel run` are. Everything else is **conversation**, which is
 also the default: a field nobody set must never open the door, so a
 producer that forgets to declare costs itself a read-only clone rather than
 the guarantee. Under the declaration sits a structural floor — a run

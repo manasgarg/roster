@@ -117,7 +117,7 @@ plus your channel designations. From most to least:
 | Approve / deny gates | ✓ | ✓ | ✗ |
 | Edit the channel's purpose | ✓ | ✓ | ✗ |
 | Mark channels trusted/untrusted | ✓ | ✗ | ✗ |
-| Edit the worker's identity | ✓ | ✗ | ✗ |
+| Edit the deployment's identity | ✓ | ✗ | ✗ |
 
 Channels start **untrusted**; promotion is explicit:
 
@@ -263,12 +263,20 @@ conversation, gated repos are read-only; durable repo work goes through
 
 ## History on disk
 
-The listener records everything under `data/channels/<id>/` (the logical
-channel's id): the full message history (`messages.jsonl`), downloaded
-attachments (`files/`), and the purpose file. Surface bookkeeping — meta,
-replay cursors — stays under the surface's own id. A run in that channel gets recent messages in context and
-the channel directory mounted read-only for anything older — and only *its*
-channel; no run can read another channel's history.
+The listener records everything under `data/channels/<slug>/`: the full
+message history (`messages.jsonl`), downloaded attachments (`files/`), and
+the purpose file — beside the store, tasks, journal, gates and knowledge that
+are the same channel's, because the room and the mind are one entity. Surface
+bookkeeping — meta, replay cursors — stays under the surface's own id, since
+it is built from platform-native ids and belongs to the surface rather than
+the conversation. The registries that are genuinely global live one directory
+over, in `data/channel-index/` (links and settings), so `data/channels/`
+holds exactly the channel set and nothing else.
+
+A run in that channel gets recent messages in context and the channel
+directory mounted read-only for anything older — and only *its* channel; no
+run can read another channel's history. A run carrying no conversation gets
+none of it: the room owns the task, but nobody was in the room.
 
 Per-channel memory behavior (whether the worker remembers, which kinds, how
 much it recalls here) is tuned with the `channel set memory-*` keys —
@@ -278,12 +286,12 @@ stricter, never looser.
 ## Deleting a channel
 
 ```bash
-roster channel rm 1451951375079
+roster channel rm ops
 ```
 
 Drops the channel's settings entry (trust and mode revert to the
 defaults: untrusted, mode=all) and archives its record — history, meta,
-cursors — and each worker's channel store into the data trash
+cursors — and its stores into the data trash
 (`data/trash/channel-<id>-<stamp>/`); restore by moving the directories
 back, delete for good by removing the trash entry. A linked id is
 refused — unlink the surfaces first. Deleting is a local act: if a

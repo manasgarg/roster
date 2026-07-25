@@ -6,52 +6,6 @@ use crate::run::boxed;
 use crate::util::BErr;
 use rustyline::ExternalPrinter as _;
 
-pub async fn chat(worker: &str, idle: u64) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
-
-    let (tx, rx) = tokio::sync::mpsc::channel::<boxed::SessionMessage>(32);
-    let reader = tokio::spawn(async move {
-        use tokio::io::AsyncBufReadExt;
-        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-        while let Ok(Some(l)) = lines.next_line().await {
-            if l.trim().is_empty() {
-                continue;
-            }
-            let msg = boxed::SessionMessage {
-                text: l,
-                author_label: "stdin".into(),
-                // Operator's own stdin: no room, no participants.
-                context: crate::worker::memory::RunContext::clean(),
-                history: Vec::new(),
-            };
-            if tx.send(msg).await.is_err() {
-                break;
-            }
-        }
-        // stdin EOF → drop tx → the session drains and idles out.
-    });
-
-    let run_id = boxed::new_run_id();
-    boxed::run_session(
-        worker,
-        &run_id,
-        crate::worker::context::RunSurface::DirectBox,
-        crate::worker::memory::RunContext::clean(),
-        rx,
-        idle,
-        None,
-    )
-    .await?;
-    reader.abort();
-    println!(
-        "session ended — transcript: {}",
-        crate::paths::run_dir(&run_id)
-            .join("stdout.jsonl")
-            .display()
-    );
-    Ok(())
-}
-
 /// Talk needs the daemon (gateway, dispatch). When it isn't running, offer to
 /// start it — always asking first, never silently — then wait for the port to
 /// answer. Non-interactive callers just get the hint.

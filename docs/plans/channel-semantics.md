@@ -8,6 +8,27 @@ RunSurface unification); and reply routing is the per-turn directive
 form (decision 8's chosen shape), with no unified send tool. Deferred as
 planned: identity linking, group-channel linking, moving memory into
 channel stores, new channel providers.
+
+**Decisions 9–12 superseded (2026-07-25)** by
+[one-identity-one-room.md](one-identity-one-room.md), which deletes the
+worker entity and makes one channel one mind. The decisions below are left
+as written — they record what was decided and why, which is what the
+reversal has to argue against. What changed:
+
+- **9 (the store splits into two layers)** — collapses. With the channel
+  as the mind there is no second layer: the channel store *is* the store.
+- **10 (channel stores are worker-keyed on disk)** — nullified rather than
+  out-argued. It guards the case where two workers serve one channel
+  through different bots; one channel is one mind, so that case cannot
+  arise.
+- **11 (conversation material follows the conversation)** — survives and
+  generalizes. Since every run now has a channel, "carries the
+  conversation" can no longer be read off the channel field; it becomes a
+  host-declared exposure on the run.
+- **12 (memory stays in the global store — deliberately)** — already
+  reversed by channel-scoped memory three days after it was locked. The
+  recognition-vs-privacy trade it names is real and is now paid in full:
+  rooms do not recognize each other's people.
 Scope: split the platform-native *surface* from the logical *channel*; add
 class-based scoping (`public` / `private` / `dm`) to grant edges; give each
 (worker × channel) pair its own durable store next to the worker's global

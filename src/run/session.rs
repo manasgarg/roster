@@ -20,7 +20,8 @@ pub async fn chat(worker: &str, idle: u64) -> Result<(), BErr> {
             let msg = boxed::SessionMessage {
                 text: l,
                 author_label: "stdin".into(),
-                context: crate::worker::memory::RunContext::default(),
+                // Operator's own stdin: no room, no participants.
+                context: crate::worker::memory::RunContext::clean(),
                 history: Vec::new(),
             };
             if tx.send(msg).await.is_err() {
@@ -35,7 +36,7 @@ pub async fn chat(worker: &str, idle: u64) -> Result<(), BErr> {
         worker,
         &run_id,
         crate::worker::context::RunSurface::DirectBox,
-        crate::worker::memory::RunContext::default(),
+        crate::worker::memory::RunContext::clean(),
         rx,
         idle,
         None,
@@ -301,6 +302,8 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
         role: "host-op".into(),
         is_dm: true,
         inbound: false,
+        // a terminal turn in the operator's own channel: conversation content is present.
+        exposure: crate::worker::memory::Exposure::Conversation,
     };
 
     let (reply_tx, reply_rx) = tokio::sync::mpsc::channel::<String>(32);

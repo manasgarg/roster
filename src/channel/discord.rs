@@ -878,6 +878,8 @@ async fn handle_message(
         role: role.to_string(),
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
+        // a live Discord turn: conversation content is present.
+        exposure: crate::worker::memory::Exposure::Conversation,
     };
     eprintln!("discord: {author} ({role}) in {channel_id} → session");
     route_to_session(
@@ -1261,6 +1263,8 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         role: role.to_string(),
         is_dm: d["guild_id"].as_str().is_none(),
         inbound: false,
+        // a Discord message relayed into a task: conversation content is present.
+        exposure: crate::worker::memory::Exposure::Conversation,
     };
     let mut args = std::collections::HashMap::new();
     if let Some(opts) = data["options"][0]["options"].as_array() {

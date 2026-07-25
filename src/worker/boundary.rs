@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn task_prompt_gate_denies_person_references_from_interaction_runs_only() {
-        let clean = RunContext::default();
+        let clean = RunContext::clean();
         let relay = RunContext {
             inbound: true,
             ..Default::default()

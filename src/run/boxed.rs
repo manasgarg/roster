@@ -66,7 +66,8 @@ pub async fn run_once(worker: &str, ceiling_min: f64, prompt: String) -> Result<
     let worker = worker.to_string();
 
     let run_id = new_run_id();
-    let run_context = crate::worker::memory::RunContext::default();
+    // `roster run`: an operator's direct invocation carries no conversation.
+    let run_context = crate::worker::memory::RunContext::clean();
     crate::run::runlog::start(&run_id, &worker, "box", None)?;
     if let Err(error) = crate::worker::memory::save_run_context(&run_id, &run_context) {
         crate::run::runlog::fail(&run_id, Some(&error));

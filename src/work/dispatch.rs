@@ -244,6 +244,14 @@ fn task_memory_context(task: &tms::Task) -> crate::worker::memory::RunContext {
             .to_string(),
         is_dm: d.get("is_dm").and_then(|v| v.as_bool()).unwrap_or(false),
         inbound: task.context.get("inbound").is_some(),
+        // Declared here, at the run's birth, from the conversation *payload*
+        // — not from whether a channel is attached. A `file_task` bridge task
+        // carries routing tags for a room while holding none of its content,
+        // and that is exactly the shape that stays clean-room eligible.
+        exposure: match d.is_null() && task.context.get("inbound").is_none() {
+            true => crate::worker::memory::Exposure::Clean,
+            false => crate::worker::memory::Exposure::Conversation,
+        },
     }
 }
 

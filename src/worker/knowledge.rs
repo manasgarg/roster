@@ -1291,12 +1291,8 @@ mod tests {
 
         initialize("dobby").unwrap();
         crate::run::runlog::start("run1", "dobby", "task", None).unwrap();
-        let storage = provision(
-            "dobby",
-            "run1",
-            &crate::worker::memory::RunContext::default(),
-        )
-        .unwrap();
+        let storage =
+            provision("dobby", "run1", &crate::worker::memory::RunContext::clean()).unwrap();
         let co = storage.repos.first().unwrap();
         assert_eq!(co.connection, "knowledge");
         assert!(co.writable);
@@ -1337,12 +1333,8 @@ mod tests {
 
         // A second run provisioned earlier goes stale, rebases, lands.
         crate::run::runlog::start("run2", "dobby", "task", None).unwrap();
-        let storage2 = provision(
-            "dobby",
-            "run2",
-            &crate::worker::memory::RunContext::default(),
-        )
-        .unwrap();
+        let storage2 =
+            provision("dobby", "run2", &crate::worker::memory::RunContext::clean()).unwrap();
         let co2 = storage2.repos.first().unwrap();
         // Pretend run2 cloned before run1 landed: rewind its view of main.
         let old_main = run_git(&co2.path, &["rev-list", "--max-parents=0", "HEAD"]).unwrap();

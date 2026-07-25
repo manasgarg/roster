@@ -1464,6 +1464,12 @@ mod tests {
             role: role.into(),
             is_dm: true,
             inbound: false,
+            // A channel here means the run served a conversation; without
+            // one this is an operator setting tasks from the CLI.
+            exposure: match channel {
+                Some(_) => crate::worker::memory::Exposure::Conversation,
+                None => crate::worker::memory::Exposure::Clean,
+            },
         }
     }
 

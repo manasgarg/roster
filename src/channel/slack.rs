@@ -501,6 +501,8 @@ async fn handle_message(
         role: role.to_string(),
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
+        // a live Slack turn: conversation content is present.
+        exposure: crate::worker::memory::Exposure::Conversation,
     };
     eprintln!("slack: {user_id} ({role}) in {channel_id} → session");
     route_to_session(

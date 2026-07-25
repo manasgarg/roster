@@ -18,7 +18,11 @@ pub fn describe(channel_id: &str) -> String {
     if members.len() > 1 {
         return format!("linked: {}", members.join(", "));
     }
-    if let Some(meta) = discord::channel_meta(channel_id) {
+    // Meta is surface-keyed — it is built from platform-native ids and stays
+    // with the surface — so a channel that carries a slug reads its single
+    // member's record rather than its own name.
+    let meta_key = members.first().map(String::as_str).unwrap_or(channel_id);
+    if let Some(meta) = discord::channel_meta(meta_key) {
         let platform = meta.get("platform").and_then(|v| v.as_str()).unwrap_or("?");
         let name = meta.get("name").and_then(|v| v.as_str()).unwrap_or("");
         return match meta.get("server").and_then(|v| v.as_str()) {

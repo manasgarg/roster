@@ -82,17 +82,6 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<ChannelCmd>,
     },
-    /// One-shot upgrades between layouts (retired once they have run).
-    ///
-    /// Hidden until the runtime reads the channel-keyed layout it produces:
-    /// running it before then leaves a deployment whose data has moved and
-    /// whose daemon still looks for the old paths. It unhides in the same
-    /// commit that flips the readers.
-    #[command(hide = true)]
-    Migrate {
-        #[command(subcommand)]
-        cmd: MigrateCmd,
-    },
     /// Talk with a worker right here in the terminal — a trusted chat channel
     Talk {
         /// The worker to talk to (omit: list workers, or create "elf" on first run)
@@ -182,26 +171,6 @@ enum ApprovalsCmd {
         id: String,
         /// Note recorded with the decision
         note: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
-enum MigrateCmd {
-    /// Collapse the workers into one identity, moving each worker's store,
-    /// knowledge and queue into one nominated room
-    HomeRoom {
-        /// The worker whose identity this deployment keeps
-        #[arg(long)]
-        keep: Option<String>,
-        /// The channel that inherits its store, knowledge, skills and queue
-        #[arg(long)]
-        home: Option<String>,
-        /// Print the plan and write nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// Skip the typed confirmation
-        #[arg(long)]
-        yes: bool,
     },
 }
 
@@ -677,14 +646,6 @@ async fn main() {
             }
         },
         Cmd::Channel { cmd } => run_channel_cmd(cmd),
-        Cmd::Migrate { cmd } => match cmd {
-            MigrateCmd::HomeRoom {
-                keep,
-                home,
-                dry_run,
-                yes,
-            } => cli::migrate::home_room(keep, home, dry_run, yes),
-        },
         Cmd::Talk { name, idle } => match name {
             Some(name) => run::session::talk(&name, idle).await,
             None => talk_bare(idle).await,

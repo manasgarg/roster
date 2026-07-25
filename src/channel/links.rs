@@ -23,7 +23,7 @@ pub(crate) fn safe_component(value: &str) -> bool {
 }
 
 fn registry_path() -> PathBuf {
-    crate::paths::channels_dir().join("links.json")
+    crate::paths::channel_links_file()
 }
 
 fn load() -> Registry {

@@ -230,6 +230,7 @@ pub fn channel_memory_file(slug: &str) -> PathBuf {
     channel_store_dir(slug).join("memory").join("memory.jsonl")
 }
 
+#[allow(dead_code)]
 pub fn channel_store_snapshots_dir(slug: &str) -> PathBuf {
     channel_dir(slug).join("store-snapshots")
 }

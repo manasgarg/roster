@@ -1318,7 +1318,7 @@ impl Default for ChannelSettings {
 }
 
 fn settings_path() -> PathBuf {
-    paths::channels_dir().join("settings.json")
+    paths::channel_settings_file()
 }
 
 fn load_settings() -> HashMap<String, ChannelSettings> {
@@ -1326,7 +1326,24 @@ fn load_settings() -> HashMap<String, ChannelSettings> {
         .ok()
         .and_then(|s| serde_json::from_str::<HashMap<String, ChannelSettings>>(&s).ok())
     {
-        return s;
+        // Entries written before a surface was adopted are keyed by its
+        // platform id; the channel answers to its slug now. Resolving on read
+        // keeps a designation attached to the room it was made about — a
+        // trusted DM that silently reverted to untrusted on rename would be a
+        // security decision undone by a rename.
+        let mut out: HashMap<String, ChannelSettings> = HashMap::new();
+        for (key, value) in s {
+            let slug = crate::channel::links::logical_of(&key);
+            // A real entry for the slug always wins over one inherited from a
+            // member surface.
+            match out.get(&slug) {
+                Some(_) if slug != key => continue,
+                _ => {
+                    out.insert(slug, value);
+                }
+            }
+        }
+        return out;
     }
     // Migrate a legacy trust.json (bool map), if present.
     std::fs::read_to_string(paths::channels_dir().join("trust.json"))

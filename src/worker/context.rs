@@ -452,10 +452,7 @@ fn memory_block(request: &ContextRequest) -> Option<CompiledBlock> {
     if !policy.enabled || policy.recall_max_notes == 0 || policy.recall_char_budget == 0 {
         return None;
     }
-    let notes = crate::worker::memory::recall_notes(
-        &request.worker,
-        request.run_context.channel_id.as_deref(),
-    );
+    let notes = crate::worker::memory::recall_notes(&request.worker, &request.run_context);
     if notes.is_empty() {
         return None;
     }

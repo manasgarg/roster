@@ -77,10 +77,16 @@ pub fn legacy_memory_file(worker: &str) -> PathBuf {
 /// written mid-session is eligible next turn. The file is the worker's to
 /// write in that room's interactive runs; the host only reads.
 ///
-/// A run with no channel has no memory: heartbeats and self-filed tasks
-/// serve no room, so there is no room's record to recall.
-pub fn recall_notes(worker: &str, channel_id: Option<&str>) -> Vec<Value> {
-    let Some(channel_id) = channel_id else {
+/// A clean run recalls nothing. What keeps a room's memory of its people out
+/// of a queued task is *exposure*, not the absence of a channel id — a task
+/// belongs to the room that filed it, and once the channel is the mind it
+/// always will. Reading `channel_id` here would hand room memory to exactly
+/// the runs that hold writable gated clones.
+pub fn recall_notes(worker: &str, context: &RunContext) -> Vec<Value> {
+    if !context.carries_interaction() {
+        return Vec::new();
+    }
+    let Some(channel_id) = context.channel_id.as_deref() else {
         return Vec::new();
     };
     let path = memory_file(worker, channel_id);

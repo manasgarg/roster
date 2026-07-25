@@ -735,6 +735,12 @@ async fn provision_box(
     ensure_lockdown(&config.box_policy).await?;
     ensure_image(&config.box_image).await?;
 
+    // Did conversation content enter this run? Evaluated ONCE here and shared
+    // by every consumer that must agree about it: the channel mounts below,
+    // memory recall in the context compiler, and gated-repo write eligibility
+    // in worker/knowledge.rs. Re-deriving it per consumer is how they drift.
+    let exposed = run_context.carries_interaction();
+
     let home = home_dir();
     let host_ca = crate::paths::ca_dir().join("ca.crt");
     if !host_ca.exists() {
@@ -964,41 +970,48 @@ async fn provision_box(
     }
     // The active channel — the ONLY per-channel mounts, and the only thing
     // that varies between two runs of one worker beyond task input. Other
-    // channels' histories never mount. The channel STORE is the (worker ×
-    // channel) durable space, rw exactly where channel material mounts —
-    // conversation material follows the conversation, so a run without the
-    // channel (a clean task) gets neither.
-    if let Some(channel) = run_context.channel_id.as_deref() {
-        let channel_dir = crate::paths::channel_dir(channel);
-        if channel_dir.is_dir() {
-            // The store mounts INSIDE this read-only mount, and docker cannot
-            // create a mountpoint through a ro bind — it must pre-exist in
-            // the record dir on the host.
-            std::fs::create_dir_all(channel_dir.join("store"))?;
+    // channels' histories never mount.
+    //
+    // Gated on `exposed`, the SAME predicate that decides clean-room
+    // eligibility in worker/knowledge.rs — not on whether a channel id is
+    // present. The two agree today only because clean runs happen to have no
+    // channel id; once the channel is the mind they would diverge, and the
+    // divergence has a direction: a clean run would get a writable gated
+    // clone AND the room's history mounted, which is strictly worse than
+    // either alone. One evaluation, three consumers.
+    if exposed {
+        if let Some(channel) = run_context.channel_id.as_deref() {
+            let channel_dir = crate::paths::channel_dir(channel);
+            if channel_dir.is_dir() {
+                // The store mounts INSIDE this read-only mount, and docker cannot
+                // create a mountpoint through a ro bind — it must pre-exist in
+                // the record dir on the host.
+                std::fs::create_dir_all(channel_dir.join("store"))?;
+                args.extend([
+                    "-v".into(),
+                    format!("{}:{CHANNEL_MOUNT}:ro", channel_dir.display()),
+                ]);
+            }
+            let store = crate::paths::worker_channel_store_dir(short, channel);
+            std::fs::create_dir_all(&store)?;
             args.extend([
                 "-v".into(),
-                format!("{}:{CHANNEL_MOUNT}:ro", channel_dir.display()),
+                format!("{}:{CHANNEL_MOUNT}/store", store.display()),
             ]);
-        }
-        let store = crate::paths::worker_channel_store_dir(short, channel);
-        std::fs::create_dir_all(&store)?;
-        args.extend([
-            "-v".into(),
-            format!("{}:{CHANNEL_MOUNT}/store", store.display()),
-        ]);
-        // The room's memory (docs/plans/channel-scoped-memory.md): written
-        // only in the room's own interactive runs. A task the room filed
-        // gets it read-only — it may use what the room knows, and reports
-        // anything new back there, where a later turn can record it. The
-        // nested bind lands after the store bind (docker mounts by depth),
-        // so read-only wins inside a read-write parent.
-        let memory = store.join("memory");
-        std::fs::create_dir_all(&memory)?;
-        if !task_id.is_empty() {
-            args.extend([
-                "-v".into(),
-                format!("{}:{CHANNEL_MOUNT}/store/memory:ro", memory.display()),
-            ]);
+            // The room's memory (docs/plans/channel-scoped-memory.md): written
+            // only in the room's own interactive runs. A task the room filed
+            // gets it read-only — it may use what the room knows, and reports
+            // anything new back there, where a later turn can record it. The
+            // nested bind lands after the store bind (docker mounts by depth),
+            // so read-only wins inside a read-write parent.
+            let memory = store.join("memory");
+            std::fs::create_dir_all(&memory)?;
+            if !task_id.is_empty() {
+                args.extend([
+                    "-v".into(),
+                    format!("{}:{CHANNEL_MOUNT}/store/memory:ro", memory.display()),
+                ]);
+            }
         }
     }
     // The worker's task partition as a live read view inside self/

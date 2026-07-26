@@ -1617,8 +1617,18 @@ mod tests {
         format!("http://{addr}")
     }
 
+    // Held across awaits on purpose: the lock serializes whole tests, and each
+    // `#[tokio::test]` is its own current-thread runtime, so no task inside
+    // this one can contend for it.
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn reply_stops_the_typing_loop() {
+        // DISCORD_API_BASE is process-wide: without the lock this test and any
+        // other that points the client at a mock would trade base URLs and
+        // assert against each other's server.
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let typing_posts = Arc::new(AtomicUsize::new(0));
         let base = mock_discord(typing_posts.clone()).await;
         std::env::set_var("DISCORD_API_BASE", &base);

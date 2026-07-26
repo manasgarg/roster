@@ -316,6 +316,27 @@ async fn submit(worker: &str, trusted_run_id: &str, body: &[u8]) -> Response<Bod
             json!({ "gate_id": g.id, "intent": env.intent, "rationale": env.rationale }),
         );
         audit(worker, &env.intent, "gated", Some(&g.id), None);
+        // A held task is invisible otherwise: the room may have promised the
+        // work, and the person would wait on something that hasn't been filed
+        // and may never be. Say so where they asked.
+        if queues_work(&grant.executor, &env.intent) {
+            let prompt = env
+                .payload
+                .get("prompt")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let text = format!(
+                "⏸️ Task held for approval (`{}`) — {}",
+                g.id,
+                crate::util::first_line(prompt)
+            );
+            announce_filing(
+                worker,
+                &crate::mind::memory::load_run_context(&run_id),
+                &text,
+            )
+            .await;
+        }
         reply(
             StatusCode::ACCEPTED,
             json!({ "status": "pending", "gate_id": g.id, "message": "held for human approval" }),
@@ -533,7 +554,7 @@ pub async fn run_executor(
         "term" => exec_term_send(worker, payload),
         "task" => match intent {
             "set-tasks" => exec_set_tasks(worker, payload, run_id),
-            _ => exec_file_task(worker, payload, run_id),
+            _ => exec_file_task(worker, payload, run_id).await,
         },
         "knowledge" => exec_knowledge_push(worker, run_id, payload),
         "skills" => exec_skills_push(worker, run_id, payload),
@@ -600,7 +621,7 @@ fn exec_skills_push(worker: &str, run_id: &str, payload: &Value) -> Result<Value
 /// no channel, no participants), so it runs clean-room eligible with a
 /// writable knowledge mount. The prompt is the entire crossing, and the
 /// participant scan polices it (docs/repos.md).
-fn exec_file_task(worker: &str, payload: &Value, run_id: &str) -> Result<Value, String> {
+async fn exec_file_task(worker: &str, payload: &Value, run_id: &str) -> Result<Value, String> {
     if run_id.is_empty() {
         return Err("file-task needs a trusted run context".into());
     }
@@ -659,6 +680,21 @@ fn exec_file_task(worker: &str, payload: &Value, run_id: &str) -> Result<Value, 
         json!({ "task_id": task.id, "prompt": prompt }),
     );
     eprintln!("file-task [{worker}] → {} ({} min)", task.id, ceiling);
+    // Confirm the filing on the channel before the tool result reaches the
+    // box, so the receipt precedes anything the room goes on to say about it.
+    // Best-effort by construction: the task is already persisted, and a notice
+    // that cannot be delivered must not turn a filed task into a failed action.
+    let when = task
+        .scheduled_at
+        .as_deref()
+        .map(|at| format!(" (starts {at})"))
+        .unwrap_or_default();
+    let text = format!(
+        "📋 Filed task `{}`{when} — {}",
+        task.id,
+        crate::util::first_line(prompt)
+    );
+    announce_filing(worker, &context, &text).await;
     Ok(json!({ "task_id": task.id, "state": task.state }))
 }
 
@@ -942,9 +978,17 @@ fn persist_worker_message(channel: &str, worker: &str, text: &str) {
 /// using the worker's own bot credential — the trusted side speaking directly,
 /// not a gated action. Best-effort: a missing credential or send error is
 /// logged, since the notice is itself a courtesy and must never wedge dispatch.
-pub async fn deliver_notice(provider: &str, channel: &str, worker: &str, text: &str) {
+pub async fn deliver_notice(
+    provider: &str,
+    channel: &str,
+    thread: Option<&str>,
+    worker: &str,
+    text: &str,
+) {
     let result = match provider {
         "discord" => {
+            // No thread argument: a Discord thread is a channel in its own
+            // right, so the surface id already names it.
             let name = channel_credential_name(worker, "discord");
             match crate::credential::vault::get_credential(&name)
                 .and_then(|c| c.get("token").and_then(|v| v.as_str()).map(String::from))
@@ -962,7 +1006,7 @@ pub async fn deliver_notice(provider: &str, channel: &str, worker: &str, text: &
                     .and_then(|v| v.as_str())
                     .map(String::from)
             }) {
-                Some(token) => crate::channel::slack::post_chunked(&token, channel, text, None)
+                Some(token) => crate::channel::slack::post_chunked(&token, channel, text, thread)
                     .await
                     .map(|_| ()),
                 None => Err(format!("no \"{name}\" credential")),
@@ -975,6 +1019,41 @@ pub async fn deliver_notice(provider: &str, channel: &str, worker: &str, text: &
         Ok(()) => persist_worker_message(channel, worker, text),
         Err(e) => eprintln!("notice to {provider} channel {channel} not delivered: {e}"),
     }
+}
+
+/// Where a host-side notice lands for a run: the surface the person is
+/// actually looking at — a thread, a linked surface — not the logical channel
+/// that owns the history. `None` when nobody is watching: a queued task or a
+/// recurrence carries no provider, and there is no conversation to interrupt.
+fn notice_route(
+    context: &crate::mind::memory::RunContext,
+) -> Option<(String, String, Option<String>)> {
+    if context.provider.is_empty() {
+        return None;
+    }
+    let target = context
+        .surface_id
+        .clone()
+        .or_else(|| context.channel_id.clone())?;
+    Some((context.provider.clone(), target, context.thread_ts.clone()))
+}
+
+/// Does this envelope queue durable work? Mirrors the executor dispatch in
+/// `run_executor` — the "task" executor is `file-task` for every intent but
+/// `set-tasks`, which reshapes an existing list rather than promising new work.
+fn queues_work(executor: &str, intent: &str) -> bool {
+    executor == "task" && intent != "set-tasks"
+}
+
+/// Say on the channel that work was queued, from the trusted side. The room's
+/// own reply is a claim — the model can promise a task and file none, or file
+/// one and never mention it. This message is emitted by the code that did the
+/// filing, so its presence is evidence the task exists.
+async fn announce_filing(worker: &str, context: &crate::mind::memory::RunContext, text: &str) {
+    let Some((provider, channel, thread)) = notice_route(context) else {
+        return;
+    };
+    deliver_notice(&provider, &channel, thread.as_deref(), worker, text).await;
 }
 
 async fn exec_discord(worker: &str, payload: &Value) -> Result<Value, String> {
@@ -1372,5 +1451,190 @@ mod tests {
             .unwrap_err();
             assert!(err.contains(hint), "{p}: {err}");
         }
+    }
+
+    /// A Discord REST stand-in that keeps every message body it is handed.
+    async fn mock_discord(posted: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let seen = posted.clone();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 2048];
+                    // Header terminator then the declared body: these requests
+                    // are small, but the body can trail the first segment.
+                    loop {
+                        let text = String::from_utf8_lossy(&buf).to_string();
+                        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                            let want: usize = head
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .and_then(|v| v.trim().parse().ok())
+                                })
+                                .unwrap_or(0);
+                            if body.len() >= want {
+                                if !head.contains("/typing") {
+                                    seen.lock().unwrap().push(body.to_string());
+                                }
+                                break;
+                            }
+                        }
+                        match sock.read(&mut tmp).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                        }
+                    }
+                    let body = r#"{"id":"123"}"#;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    /// The receipt is the point: the room can promise work and file none, so
+    /// the confirmation has to come from the code that did the filing. Assert
+    /// it reaches the surface the person is looking at, carries the id the
+    /// task actually got, and lands on the channel's record.
+    #[tokio::test]
+    async fn filing_a_task_in_an_interaction_announces_it_host_side() {
+        let _sb = sandbox();
+        let posted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let base = mock_discord(posted.clone()).await;
+        std::env::set_var("DISCORD_API_BASE", &base);
+        std::fs::create_dir_all(crate::paths::vault_dir()).unwrap();
+        std::fs::write(
+            crate::paths::vault_dir().join("discord.json"),
+            r#"{"token":"bot-tok"}"#,
+        )
+        .unwrap();
+
+        // A live turn: the logical channel owns the history, the surface is
+        // the thread the message actually arrived on.
+        let context = crate::mind::memory::RunContext {
+            provider: "discord".into(),
+            channel_id: Some("chan-1".into()),
+            surface_id: Some("thread-9".into()),
+            user_id: Some("u-1".into()),
+            role: "trusted".into(),
+            ..Default::default()
+        };
+        crate::mind::memory::save_run_context("run-1", &context).unwrap();
+
+        let out = exec_file_task(
+            "org/dobby",
+            &json!({ "prompt": "draft the Q3 summary" }),
+            "run-1",
+        )
+        .await
+        .unwrap();
+        let task_id = out["task_id"].as_str().unwrap();
+
+        let sent = posted.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "expected exactly one notice: {sent:?}");
+        let content = serde_json::from_str::<Value>(&sent[0]).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(content.contains(task_id), "{content}");
+        assert!(content.contains("draft the Q3 summary"), "{content}");
+        // Recorded as the worker's own turn, so the next session's history
+        // shows it said this.
+        let logged = crate::channel::discord::recent_messages("thread-9", 10);
+        assert!(
+            logged
+                .iter()
+                .any(|m| m["content"].as_str() == Some(&content)),
+            "notice missing from the channel record: {logged:?}"
+        );
+    }
+
+    /// A queued task run has nobody waiting on a channel — no provider, no
+    /// route, and nothing to interrupt.
+    #[test]
+    fn a_clean_run_has_no_one_to_announce_to() {
+        let clean = crate::mind::memory::RunContext::default();
+        assert!(notice_route(&clean).is_none());
+
+        // Older records predate the surface/channel split: there the channel
+        // id IS the surface, and it is still a valid reply target.
+        let legacy = crate::mind::memory::RunContext {
+            provider: "slack".into(),
+            channel_id: Some("C1".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            notice_route(&legacy),
+            Some(("slack".into(), "C1".into(), None))
+        );
+
+        // Reshaping an existing list promises nothing new; filing does.
+        assert!(queues_work("task", "file-task"));
+        assert!(!queues_work("task", "set-tasks"));
+        assert!(!queues_work("discord", "discord-send"));
+    }
+
+    /// A held task is the worse silence: the room may have promised the work,
+    /// and without this the person waits on something that was never filed and
+    /// may never be.
+    #[tokio::test]
+    async fn a_gated_filing_says_so_on_the_channel() {
+        let _sb = sandbox();
+        std::fs::write(
+            crate::paths::org_file(),
+            "[[action]]\nname = \"file-task\"\nexecutor = \"task\"\ntrust = \"gate\"\n",
+        )
+        .unwrap();
+        let posted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let base = mock_discord(posted.clone()).await;
+        std::env::set_var("DISCORD_API_BASE", &base);
+        std::fs::create_dir_all(crate::paths::vault_dir()).unwrap();
+        std::fs::write(
+            crate::paths::vault_dir().join("discord.json"),
+            r#"{"token":"bot-tok"}"#,
+        )
+        .unwrap();
+
+        let context = crate::mind::memory::RunContext {
+            provider: "discord".into(),
+            channel_id: Some("chan-2".into()),
+            surface_id: Some("chan-2".into()),
+            user_id: Some("u-1".into()),
+            ..Default::default()
+        };
+        crate::mind::memory::save_run_context("run-2", &context).unwrap();
+
+        let body = json!({
+            "intent": "file-task",
+            "payload": { "prompt": "audit the vendor list" },
+            "rationale": "asked in channel",
+        })
+        .to_string();
+        let resp = submit("org/dobby", "run-2", body.as_bytes()).await;
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+        let sent = posted.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "expected exactly one notice: {sent:?}");
+        let content = serde_json::from_str::<Value>(&sent[0]).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(content.contains("held for approval"), "{content}");
+        assert!(content.contains("audit the vendor list"), "{content}");
+        // The gate it names is the one a reviewer will act on.
+        let gate_id = crate::action::gate::for_worker("org/dobby")[0].id.clone();
+        assert!(content.contains(&gate_id), "{content} / {gate_id}");
     }
 }

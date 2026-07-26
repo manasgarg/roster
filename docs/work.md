@@ -37,7 +37,10 @@ does not multiply with the rooms.
   — reorder, reschedule, chain with `depends_on`, cancel, recur. Standing
   follows the room: filed at a trusted operator's ask → owner (always
   runs); autonomous or untrusted-context filings → proactive, paced by
-  budget.
+  budget. A `file_task` during a conversation posts its own receipt to the
+  channel — the task id and the prompt, or the gate id when the filing is held
+  for approval. The host emits it, not the room, so the receipt's presence is
+  evidence the task exists rather than a claim that it does.
 - **A gate resolves.** If the action's grant sets `wake_on_resolve`,
   resolution files a continuation task, and the next run starts briefed with
   the outcome.

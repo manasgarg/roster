@@ -116,7 +116,7 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                     "dispatch {} [{}] run {run_id} — {}",
                     task.id,
                     task.worker,
-                    first_line(&task.prompt)
+                    crate::util::first_line(&task.prompt)
                 );
                 // Routing, not provenance: the origin channel reaches the
                 // box through the briefing while the run context carries no
@@ -337,7 +337,7 @@ fn finalize(task: tms::Task, outcome: Result<boxed::Outcome, String>) {
             let (worker, task_id) = (task.worker.clone(), task.id.clone());
             let text = format!("⚠️ I couldn't finish task `{task_id}` — {reason}");
             tokio::spawn(async move {
-                crate::action::deliver_notice(&provider, &channel, &worker, &text).await;
+                crate::action::deliver_notice(&provider, &channel, None, &worker, &text).await;
             });
         }
     }
@@ -357,15 +357,4 @@ fn reply_route(task: &tms::Task) -> Option<(String, String)> {
     }
     let channel = task.context.get("discord")?.get("channel_id")?.as_str()?;
     Some(("discord".into(), channel.to_string()))
-}
-
-fn first_line(s: &str) -> String {
-    let line = s.lines().next().unwrap_or("");
-    // Truncate by character, not byte: a multibyte char straddling byte 60
-    // would panic here, and this runs after claim — a poison-pill crash loop.
-    if line.chars().count() > 60 {
-        format!("{}…", line.chars().take(60).collect::<String>())
-    } else {
-        line.to_string()
-    }
 }

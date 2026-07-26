@@ -203,6 +203,9 @@ enum ChannelCmd {
         channel_id: String,
     },
     /// Tune a setting (just the id: list keys, allowed values, current values)
+    #[command(
+        after_help = "Settings:\n  mode  all | mention\n        all = every message wakes a run\n        mention = only a DM or @mention wakes a run"
+    )]
     Set {
         /// Channel id (see: roster channel ls)
         channel_id: String,

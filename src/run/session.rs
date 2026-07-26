@@ -253,7 +253,34 @@ fn operator_room(user: &str) -> String {
     }
 }
 
-pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
+/// The two identities a terminal turn needs after resolving the optional CLI
+/// argument: delivery stays on the terminal surface, while runs belong to the
+/// logical channel (the mind). Keeping the unresolved CLI argument out of this
+/// value prevents bare `roster talk` from passing its empty string downstream.
+#[derive(Debug, PartialEq)]
+struct TalkRoute {
+    surface_id: String,
+    channel_id: String,
+}
+
+impl TalkRoute {
+    fn for_surface(surface_id: String) -> Self {
+        let channel_id = crate::channel::links::logical_of(&surface_id);
+        Self {
+            surface_id,
+            channel_id,
+        }
+    }
+}
+
+/// Bare talk opens the operator's own sought-out 1:1 terminal room, which is
+/// trusted by definition. Naming a room only changes where the operator enters;
+/// it must never promote that room's other participants.
+fn trust_on_entry(requested_channel: &str) -> bool {
+    requested_channel.is_empty()
+}
+
+pub async fn talk(requested_channel: &str, idle: u64) -> Result<(), BErr> {
     let interactive = unsafe { libc::isatty(libc::STDIN_FILENO) } == 1;
     ensure_server(interactive).await?;
     let user = std::env::var("USER").unwrap_or_else(|_| "operator".into());
@@ -261,25 +288,31 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     // named one is entered directly and its own history, store and memory
     // are what the session carries. With no name, the operator's own
     // terminal room is the room.
-    let channel_id = match worker.is_empty() {
+    let resolved_surface = match requested_channel.is_empty() {
         true => operator_room(&user),
         false => {
-            crate::mind::require_worker(worker)?;
-            worker.to_string()
+            crate::mind::require_worker(requested_channel)?;
+            requested_channel.to_string()
         }
     };
-    // The operator's own shell is trusted like a DM (1:1, sought-out).
-    if let Err(e) = crate::channel::discord::set_channel_trust(&channel_id, true) {
-        eprintln!("talk: could not mark {channel_id} trusted: {e}");
+    let TalkRoute {
+        surface_id,
+        channel_id,
+    } = TalkRoute::for_surface(resolved_surface);
+
+    // Only the operator's own terminal room is trusted on entry. When the
+    // operator enters a named room, their host authority travels with them;
+    // the room's participant trust designation does not change.
+    if trust_on_entry(requested_channel) {
+        if let Err(e) = crate::channel::discord::set_channel_trust(&surface_id, true) {
+            eprintln!("talk: could not mark {surface_id} trusted: {e}");
+        }
     }
 
-    // The terminal is a surface; linked, its conversation is the logical
-    // channel's — same history, same purpose, same store.
-    let logical = crate::channel::links::logical_of(&channel_id);
     let context = crate::mind::memory::RunContext {
         provider: "term".into(),
-        channel_id: Some(logical.clone()),
-        surface_id: Some(channel_id.clone()),
+        channel_id: Some(channel_id.clone()),
+        surface_id: Some(surface_id.clone()),
         user_id: Some(user.clone()),
         message_id: None,
         thread_ts: None,
@@ -291,15 +324,24 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     };
 
     let (reply_tx, reply_rx) = tokio::sync::mpsc::channel::<String>(32);
+    let trust = if crate::channel::discord::channel_trusted(&channel_id) {
+        "trusted"
+    } else {
+        "untrusted"
+    };
 
-    if logical != channel_id {
-        let members = crate::channel::links::surfaces_of(&logical).join(", ");
+    if channel_id != surface_id {
+        let members = crate::channel::links::surfaces_of(&channel_id).join(", ");
         eprintln!(
-            "talking to {worker} — channel {logical} (trusted; linked surfaces: {members}); quiet sessions wind down and wake on your next message; /help for commands, Ctrl-D leaves"
+            "talking in channel {channel_id} via terminal ({trust}; linked surfaces: {members}); quiet sessions wind down and wake on your next message; /help for commands, Ctrl-D leaves"
+        );
+    } else if surface_id.starts_with("term-") {
+        eprintln!(
+            "talking in terminal channel {channel_id} ({trust}); quiet sessions wind down and wake on your next message; /help for commands, Ctrl-D leaves"
         );
     } else {
         eprintln!(
-            "talking to {worker} — terminal channel {channel_id} (trusted); quiet sessions wind down and wake on your next message; /help for commands, Ctrl-D leaves"
+            "talking in channel {channel_id} via terminal ({trust}); quiet sessions wind down and wake on your next message; /help for commands, Ctrl-D leaves"
         );
     }
 
@@ -308,17 +350,17 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     // this channel — a durable cursor, so a report read but not replied to
     // doesn't replay on every open.
     let history = crate::channel::discord::recent_messages(&channel_id, 200);
-    let missed = missed_deliveries(&history, seen_marker(&channel_id).as_deref());
+    let missed = missed_deliveries(&history, seen_marker(&surface_id).as_deref());
     if !missed.is_empty() {
         println!("while you were away:");
         for m in missed {
             println!(
-                "{worker}> {}\n",
+                "{channel_id}> {}\n",
                 m.get("content").and_then(|v| v.as_str()).unwrap_or("")
             );
         }
     }
-    mark_seen(&channel_id);
+    mark_seen(&surface_id);
 
     let termios_guard = TermiosGuard(stdin_termios());
     let (line_tx, mut line_rx) = tokio::sync::mpsc::channel::<String>(32);
@@ -332,7 +374,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
                     .build(),
             )?;
         rl.set_helper(Some(SlashHelper {
-            worker: worker.to_string(),
+            worker: channel_id.clone(),
         }));
         let _ = rl.load_history(&crate::paths::talk_history_file());
         let mut reply_printer = rl.create_external_printer()?;
@@ -357,7 +399,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
         });
 
         // Output inserts above the prompt; readline redraws half-typed input.
-        let worker_name = worker.to_string();
+        let worker_name = channel_id.clone();
         (
             spawn_sink(reply_rx, move |text| {
                 let _ = reply_printer.print(format!("{worker_name}> {text}\n"));
@@ -380,7 +422,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
                 }
             }
         });
-        let worker_name = worker.to_string();
+        let worker_name = channel_id.clone();
         (
             spawn_sink(reply_rx, move |text| println!("{worker_name}> {text}")),
             spawn_sink(info_rx, |text| println!("{text}")),
@@ -394,6 +436,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     // nothing prints twice.)
     let delivery_watch = {
         let channel_id = channel_id.clone();
+        let surface_id = surface_id.clone();
         let reply_tx = reply_tx.clone();
         tokio::spawn(async move {
             let path = crate::paths::channel_dir(&channel_id).join("messages.jsonl");
@@ -424,7 +467,7 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
                 if delivered {
                     // Displayed live — advance the replay cursor so the next
                     // `roster talk` doesn't show it again.
-                    mark_seen(&channel_id);
+                    mark_seen(&surface_id);
                 }
                 seen = lines.len();
             }
@@ -447,9 +490,9 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
             let reply = match crate::channel::slash::parse(l.trim()) {
                 Ok(call) => {
                     crate::channel::slash::run(
-                        worker,
-                        &call,
                         &channel_id,
+                        &call,
+                        &surface_id,
                         &context,
                         "host-op",
                         &format!("term:{user}"),
@@ -493,9 +536,9 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
             }
         }
         if let Some(m) = msg {
-            let _ = info_tx.send(format!("(waking {worker}…)")).await;
+            let _ = info_tx.send(format!("(waking {channel_id}…)")).await;
             let (tx, handle) = spawn_session(
-                worker,
+                &channel_id,
                 idle,
                 context.clone(),
                 reply_tx.clone(),
@@ -523,7 +566,11 @@ pub async fn talk(worker: &str, idle: u64) -> Result<(), BErr> {
     // The editor thread may still hold readline's raw mode; hand the shell
     // back its line discipline before leaving through it.
     drop(termios_guard);
-    eprintln!("\nleft the conversation — resume: roster talk {worker}");
+    let resume = match requested_channel.is_empty() {
+        true => "roster talk".to_string(),
+        false => format!("roster talk {requested_channel}"),
+    };
+    eprintln!("\nleft the conversation — resume: {resume}");
     Ok(())
 }
 
@@ -552,5 +599,22 @@ mod tests {
         // No cursor yet (first run after upgrade): the old last-host-op heuristic.
         let missed = missed_deliveries(&history, None);
         assert_eq!(missed.len(), 2);
+    }
+
+    #[test]
+    fn bare_talk_routes_runs_to_the_resolved_terminal_channel() {
+        // Bare `roster talk` arrives with an empty CLI argument, but room
+        // resolution happens before this route is built.
+        let route = TalkRoute::for_surface("term-manas".into());
+        assert_eq!(route.surface_id, "term-manas");
+        assert_eq!(route.channel_id, "term-manas");
+        assert!(!route.channel_id.is_empty());
+    }
+
+    #[test]
+    fn only_bare_talk_trusts_the_room_on_entry() {
+        assert!(trust_on_entry(""));
+        assert!(!trust_on_entry("discord-dm-manas-the-user"));
+        assert!(!trust_on_entry("discord-yuko-general"));
     }
 }

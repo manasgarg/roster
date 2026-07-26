@@ -21,8 +21,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The published box image. Tracks `:latest` deliberately: the host re-pulls
-/// on every server start, so deployments stay current without a binary
+/// on every server start, so a deployment stays current without a binary
 /// upgrade. `[engine] image` in org.toml overrides (e.g. a local build).
+///
+/// The cost of that currency is coupling: the box carries pi and the box
+/// extensions, so a release changing the `$HOME` map or a tool's shape must
+/// publish the binary and the image together. `[engine] dir` resolves
+/// extensions from a checkout instead, which is how a deployment tracking
+/// this repo runs ahead of the published image.
 pub const DEFAULT_BOX_IMAGE: &str = "ghcr.io/manasgarg/roster-box:latest";
 
 /// A service connection (`connections/<name>.toml`): one intent — "this

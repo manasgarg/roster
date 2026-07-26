@@ -6,8 +6,9 @@
 //! than a rule to enforce. Linking merges conversation, never authority.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Registry {
@@ -23,7 +24,7 @@ pub(crate) fn safe_component(value: &str) -> bool {
 }
 
 fn registry_path() -> PathBuf {
-    crate::paths::channels_dir().join("links.json")
+    crate::paths::channel_links_file()
 }
 
 fn load() -> Registry {
@@ -218,6 +219,181 @@ fn merge_surface_material(name: &str, sid: &str) {
     if src_purpose.is_file() && !dst_purpose.exists() {
         let _ = std::fs::rename(&src_purpose, &dst_purpose);
     }
+
+    merge_store(&src_dir.join("store"), &dst_dir.join("store"));
+}
+
+/// Fold a departing surface's store into the channel's.
+///
+/// Linking joins two conversations into one mind, and a mind with two stores
+/// is not one mind: without this the run mounts the channel's store and the
+/// member's own accumulated work is simply gone from view — present on disk,
+/// unreachable from the box. Entries move one by one so a name that exists
+/// on both sides is preserved rather than overwritten; what could not be
+/// placed stays where it is, under a marked directory, because losing a
+/// worker's files to a rename is worse than leaving them somewhere findable.
+fn merge_store(src: &std::path::Path, dst: &std::path::Path) {
+    if !src.is_dir() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dst);
+    let mut stranded = false;
+    for entry in std::fs::read_dir(src).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let target = dst.join(&name);
+        if target.exists() {
+            // Same name on both sides: keep the incoming one beside it rather
+            // than merging directories the worker organized differently.
+            let tagged = dst.join(format!("{}.linked", name.to_string_lossy()));
+            if tagged.exists() || std::fs::rename(entry.path(), &tagged).is_err() {
+                stranded = true;
+            }
+        } else if std::fs::rename(entry.path(), &target).is_err() {
+            stranded = true;
+        }
+    }
+    if stranded {
+        eprintln!(
+            "channel link: some of {} could not be folded into {} — it is still there",
+            src.display(),
+            dst.display()
+        );
+    } else {
+        let _ = std::fs::remove_dir(src);
+    }
+}
+
+/// Every channel the registry names, in slug order.
+pub fn registered() -> Vec<String> {
+    load().channels.keys().cloned().collect()
+}
+
+/// Would this slug collide with something that already exists? Checks the
+/// registry and the record directories alike: a slug and a native id share
+/// one namespace under `data/channels/`, which is exactly the collision
+/// this whole mechanism exists to make impossible.
+fn slug_taken(slug: &str) -> bool {
+    load().channels.contains_key(slug) || crate::paths::channel_dir(slug).exists()
+}
+
+/// Give a surface a stable slug and move its record to match.
+///
+/// Idempotent: a surface the registry already names keeps the slug it has,
+/// because a slug is minted once and never re-derived (see
+/// [`crate::channel::slug`]). Returns the slug either way.
+///
+/// Moving the record is part of the act, not a follow-up — the registry and
+/// `data/channels/` must agree, and a move that lands separately is a window
+/// where they don't. Only *conversation* material travels (history, files,
+/// purpose); the surface keeps its own bookkeeping — meta and replay
+/// cursors are built from platform-native ids and belong to the surface, not
+/// to the conversation. That is the same split linking already makes.
+///
+/// The slug is derived from what the listener learned about the room. This
+/// is the unattended path — autoprovisioning and the home-room migration.
+/// For a name the operator chose, see [`adopt_as`].
+/// Should this surface be served, and as which channel?
+///
+/// A surface the registry names resolves to its channel. One nobody named is
+/// served only if the deployment allows autoprovisioning — off by default,
+/// because a channel is a whole mind (its own store, memory, knowledge and
+/// skills), and minting one for any room a bot can see is a decision rather
+/// than a side effect (docs/plans/one-identity-one-room.md).
+///
+/// This runs after the scope check, so "in scope" and "is a channel" stay
+/// separate questions: an operator can widen a bot's territory without
+/// every room in it becoming a governed subject.
+pub fn admit(surface_id: &str) -> Option<String> {
+    if let Some(slug) = in_registry(surface_id) {
+        return Some(slug);
+    }
+    let allowed = crate::config::snapshot()
+        .map(|c| c.fleet.autoprovision)
+        .unwrap_or(false);
+    if !allowed {
+        // Once per surface: an ignored busy room would otherwise flood the log.
+        static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let mut seen = SEEN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if seen.insert(surface_id.to_string()) {
+            eprintln!(
+                "channel: ignoring messages from {surface_id} — no channel names it and \
+                 [fleet] autoprovision is off. To serve it: roster channel add <name> {surface_id}"
+            );
+        }
+        return None;
+    }
+    match adopt(surface_id) {
+        Ok(slug) => {
+            eprintln!("channel: autoprovisioned {surface_id} as \"{slug}\"");
+            Some(slug)
+        }
+        Err(e) => {
+            eprintln!("channel: could not autoprovision {surface_id}: {e}");
+            None
+        }
+    }
+}
+
+pub fn adopt(surface_id: &str) -> Result<String, String> {
+    if let Some(existing) = in_registry(surface_id) {
+        return Ok(existing);
+    }
+    let meta = crate::channel::discord::channel_meta(surface_id);
+    let base = crate::channel::slug::derive(surface_id, meta.as_ref());
+    // The surface's own record is not a collision with itself.
+    let slug = crate::channel::slug::disambiguate(&base, |s| s != surface_id && slug_taken(s));
+    adopt_as(surface_id, &slug)?;
+    Ok(slug)
+}
+
+/// Adopt a surface under a slug the operator picked (`roster channel add`).
+///
+/// Unlike [`link`], this admits group rooms: naming a room you want served
+/// is not the same act as merging two conversations into one, and only the
+/// latter can leak an audience into another.
+pub fn adopt_as(surface_id: &str, slug: &str) -> Result<(), String> {
+    if !crate::channel::slug::valid(slug) {
+        return Err(format!(
+            "\"{slug}\" is not a valid channel name — lowercase letters, digits and \
+             single dashes, starting with a letter"
+        ));
+    }
+    if !safe_component(surface_id) {
+        return Err(format!("\"{surface_id}\" is not a safe surface id"));
+    }
+    if let Some(existing) = in_registry(surface_id) {
+        return Err(format!(
+            "surface \"{surface_id}\" already belongs to channel \"{existing}\""
+        ));
+    }
+    if slug != surface_id && slug_taken(slug) {
+        return Err(format!("\"{slug}\" already names a channel"));
+    }
+    let mut reg = load();
+    reg.channels
+        .entry(slug.to_string())
+        .or_default()
+        .push(surface_id.to_string());
+    save(&reg)?;
+    merge_surface_material(slug, surface_id);
+    Ok(())
+}
+
+/// Drop a channel from the registry entirely — the removal counterpart to
+/// [`adopt_as`]. Returns whether anything was there.
+///
+/// `unlink` detaches one surface and leaves the conversation with the rest;
+/// this ends the channel. Its record is archived by the caller.
+pub fn forget(slug: &str) -> Result<bool, String> {
+    let mut reg = load();
+    if reg.channels.remove(slug).is_none() {
+        return Ok(false);
+    }
+    save(&reg)?;
+    Ok(true)
 }
 
 /// Remove a surface from its linked channel. The channel (and its history
@@ -247,6 +423,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adopt_mints_once_and_moves_only_conversation_material() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        crate::channel::discord::write_channel_meta(
+            "1451",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "general", "class": "public"
+            }),
+        );
+        crate::channel::discord::persist_message(
+            "1451",
+            &serde_json::json!({ "ts": "2026-07-01T10:00:00Z", "content": "hello" }),
+        );
+
+        let slug = adopt("1451").unwrap();
+        assert_eq!(slug, "discord-rototo-general");
+        assert_eq!(logical_of("1451"), "discord-rototo-general");
+
+        // Conversation material moved to the slug; surface bookkeeping did
+        // not — meta is built from a native id and stays with the surface.
+        let history = crate::paths::channel_dir(&slug).join("messages.jsonl");
+        assert!(std::fs::read_to_string(&history).unwrap().contains("hello"));
+        assert!(crate::paths::channel_meta_file("1451").is_file());
+        assert!(!crate::paths::channel_meta_file(&slug).exists());
+
+        // A renamed room keeps its slug: adopt is idempotent, and re-deriving
+        // would orphan everything keyed by the old one.
+        crate::channel::discord::write_channel_meta(
+            "1451",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "ops", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1451").unwrap(), "discord-rototo-general");
+
+        // A genuine twin in another server does not collide...
+        crate::channel::discord::write_channel_meta(
+            "1452",
+            &serde_json::json!({
+                "platform": "discord", "server": "acme", "name": "general", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1452").unwrap(), "discord-acme-general");
+
+        // ...but a true duplicate gets a suffix rather than sharing a mind.
+        crate::channel::discord::write_channel_meta(
+            "1453",
+            &serde_json::json!({
+                "platform": "discord", "server": "rototo", "name": "general", "class": "public"
+            }),
+        );
+        assert_eq!(adopt("1453").unwrap(), "discord-rototo-general-2");
+        assert_eq!(logical_of("1453"), "discord-rototo-general-2");
+
+        // Messages arriving on the surface after adoption land in the
+        // channel's file, not back under the native id.
+        crate::channel::discord::persist_message(
+            "1451",
+            &serde_json::json!({ "ts": "2026-07-01T11:00:00Z", "content": "after" }),
+        );
+        assert_eq!(
+            std::fs::read_to_string(&history).unwrap().lines().count(),
+            2
+        );
+
+        std::env::remove_var("ROSTER_ROOT");
+    }
+
+    #[test]
     fn link_resolve_unlink_lifecycle() {
         let _guard = crate::statefile::TEST_ENV_LOCK
             .lock()
@@ -272,6 +521,11 @@ mod tests {
             "900",
             &serde_json::json!({ "ts": "2026-07-01T09:00:00Z", "content": "earlier" }),
         );
+        // A store the surface accumulated before it was ever linked.
+        let notes = crate::paths::channel_store_dir("900").join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("kept.md"), "keep me").unwrap();
+
         link("manas", &["term-manas-dobby".into(), "900".into()]).unwrap();
         assert_eq!(logical_of("900"), "manas");
         assert_eq!(logical_of("term-manas-dobby"), "manas");
@@ -291,6 +545,15 @@ mod tests {
         assert!(crate::paths::channel_dir("900")
             .join("messages.jsonl.linked")
             .is_file());
+        // The member's store folds in too: linking makes one mind, and a
+        // mind whose accumulated work is stranded in a directory no run
+        // mounts is not one mind.
+        assert_eq!(
+            std::fs::read_to_string(crate::paths::channel_store_dir("manas").join("notes/kept.md"))
+                .unwrap(),
+            "keep me"
+        );
+        assert!(!crate::paths::channel_store_dir("900").exists());
         crate::channel::discord::persist_message(
             "900",
             &serde_json::json!({ "ts": "2026-07-01T11:00:00Z", "content": "after" }),

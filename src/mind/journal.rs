@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 fn path(worker: &str) -> PathBuf {
-    paths::worker_journal_file(worker)
+    paths::channel_journal_file(worker)
 }
 
 /// Append one event to a worker's timeline, tagged with the run it belongs to
@@ -86,7 +86,7 @@ pub fn run_workers() -> HashMap<String, String> {
         }
     }
     let mut paths = Vec::new();
-    files(&crate::paths::workers_data_dir(), &mut paths);
+    files(&crate::paths::channels_dir(), &mut paths);
     let mut out = HashMap::new();
     for path in paths {
         let text = std::fs::read_to_string(path).unwrap_or_default();

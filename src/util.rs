@@ -59,6 +59,19 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A prompt's opening line, short enough to sit inside a log line or a chat
+/// notice. Truncated by character, not byte: a multibyte char straddling the
+/// cut would panic, and the callers run after a task is already persisted — a
+/// poison-pill crash loop.
+pub fn first_line(s: &str) -> String {
+    let line = s.lines().next().unwrap_or("");
+    if line.chars().count() > 60 {
+        format!("{}…", line.chars().take(60).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
+
 /// Split a message at a platform's length limit, preferring natural
 /// boundaries in order: paragraph break, sentence end, line break, word
 /// break — hard character split only as the last resort (a single unbroken

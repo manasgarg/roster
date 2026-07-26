@@ -1,10 +1,16 @@
 # Channels: Discord and Slack
 
-A channel is the org's conversational presence: the worker shows up in Discord
+A channel is the deployment's conversational presence: it shows up in Discord
 or Slack, listens, and answers — with every action it takes still passing
 through the same gate as everything else. The listener is host-side
 infrastructure; its bot credential lives in the vault and never enters a
 box.
+
+A channel is also the *mind* that serves it. One deployment is one identity
+across every room, and each room owns everything that identity accumulates
+there: its store, its memory of the people in it, its tasks, journal, gates,
+knowledge and runs. Nothing crosses between rooms
+([security.md](security.md), P1).
 
 Talking *in* Slack (this page) and calling the Slack *API* as a capability
 are two **uses** of one `slack` connection
@@ -13,25 +19,54 @@ are two **uses** of one `slack` connection
 ## Setup
 
 ```bash
-roster connection add discord --worker dobby     # or: slack
+roster connection add discord     # or: slack
 ```
 
 Discord takes the bot token. Slack takes two: the bot token (`xoxb-…`) and
 an app-level token (`xapp-…`, scope `connections:write`) for Socket Mode.
-The wizard offers to write the binding into the worker's spec (that's what
-`--worker` answers); it lands as:
+
+**The bot binds to its connection.** Adding `listen` to the connection file
+is what starts that platform's listener at `server start`, with that file's
+credential:
 
 ```toml
-# workers/dobby/worker.toml
-[channels]
-discord = "discord-dobby"   # the vault secret its bot uses — the wizard
-slack   = "slack-dobby"     # names it after the bot itself
+# connections/discord.toml
+provider = "discord"
+listen   = true
 ```
 
-`server start` runs one listener per binding. Validation refuses two workers
-sharing one credential — one bot serving two workers would double-file every
-message. `--no-listen` skips listeners entirely (the sanctioned way to
-boot-test without double-connecting a live bot).
+One deployment is one bot per platform, so two connections declaring a
+listener for the same platform is a config error rather than a runtime
+surprise — two listeners on one platform would double-file every message.
+`--no-listen` skips listeners entirely (the sanctioned way to boot-test
+without double-connecting a live bot).
+
+## Naming the rooms it serves
+
+A bot sees every room it was invited to; a room becomes a channel when it is
+given a name:
+
+```bash
+roster channel add ops 1451951375079
+roster channel ls
+```
+
+That name is the channel's **slug** — `ops`, `discord-rototo-general`,
+`term-manas`: lowercase letters, digits and single dashes. It is minted once
+and never re-derived, because it keys five things that must agree — the
+channel's config directory, its subject (`org/<slug>`), its budget counters,
+its gate history, and its data subtree. A renamed room keeps its slug; the
+live platform name is display material, printed beside it. A
+deleted-and-recreated room is a *different* room — same name, new native id,
+new slug — which is what keeps one conversation from inheriting another's
+memory.
+
+`roster channel add` also scaffolds `config/channels/<slug>/channel.toml`,
+the optional spec where that room narrows deployment policy for itself
+([configuration.md](configuration.md)). Whether rooms nobody named are minted
+on their own is `[fleet] autoprovision` in org.toml, off by default — minting
+a mind with a store for every room a bot was ever invited to is not a default
+worth having.
 
 Both listeners **dial out** — Discord's gateway WebSocket, Slack's Socket
 Mode — so nothing ever listens on the internet. Both reconnect with backoff
@@ -50,18 +85,18 @@ recovered.
 
 ## Scoping the bot to a server or channel
 
-The worker's `[grant.<worker>]` edge on the Discord connection limits
-where it exists: list `servers` (guild ids) and/or `surfaces` (channel
-ids and/or the classes `public` / `private` / `dm`) — `roster connection
-grant discord dobby --restrict servers=…` or `--restrict
-surfaces=public,dm` writes it — and the listener treats everything
-outside the scope as if it didn't exist: not answered, not persisted, no
-commands registered there — while the gateway restricts API calls to the
-same scope where it can ([connections.md](connections.md) has the format
-and the enforcement details). Every entry admits a surface. DMs are
-admitted by default; a scope that names classes is exhaustive, so
-`surfaces = ["public"]` is how a worker opts out of DMs. The edit is
-live: scope changes apply without a listener restart.
+The `[grant.…]` edge on the Discord connection limits where the bot exists:
+list `servers` (guild ids) and/or `surfaces` (channel ids and/or the classes
+`public` / `private` / `dm`) — `roster connection grant discord --org
+--restrict servers=…` or `--restrict surfaces=public,dm` writes it — and the
+listener treats everything outside the scope as if it didn't exist: not
+answered, not persisted, no commands registered there — while the gateway
+restricts API calls to the same scope where it can
+([connections.md](connections.md) has the format and the enforcement
+details). Every entry admits a surface. DMs are admitted by default; a scope
+that names classes is exhaustive, so `surfaces = ["public"]` is how the
+deployment opts out of DMs. The edit is live: scope changes apply without a
+listener restart.
 
 ## Who can do what
 
@@ -73,8 +108,7 @@ plus your channel designations. From most to least:
   Administrator permission or guild owner; Slack: workspace admin/owner).
 - **Trusted participant** — anyone in a **DM** (DMs are always trusted), or
   a non-admin in a channel you've marked trusted.
-- **Untrusted participant** — everyone else. They can talk to the worker, and
-  nothing more.
+- **Untrusted participant** — everyone else. They can talk, and nothing more.
 
 | Operation | Admin | Trusted | Untrusted |
 |---|:--:|:--:|:--:|
@@ -82,17 +116,22 @@ plus your channel designations. From most to least:
 | Approve / deny gates | ✓ | ✓ | ✗ |
 | Edit the channel's purpose | ✓ | ✓ | ✗ |
 | Mark channels trusted/untrusted | ✓ | ✗ | ✗ |
-| Edit the worker's identity | ✓ | ✗ | ✗ |
+| Edit the deployment's identity | ✓ | ✗ | ✗ |
 
 Channels start **untrusted**; promotion is explicit:
 
 ```bash
-roster channel trust 123456789
+roster channel trust ops
 ```
 
 Trust changes two things: participants may administer (approve gates, edit
-purpose), and the worker's replies send without gating. In an untrusted
-channel, every reply is held at the approval desk first.
+purpose), and replies send without gating. In an untrusted channel, every
+reply is held at the approval desk first.
+
+**Trust is earned per room.** The gate history the trust ladder counts
+belongs to the channel, so a room with twenty approved emails behind it
+confers nothing on a room that opened this morning
+([actions-and-trust.md](actions-and-trust.md)).
 
 **Messages are content, never commands — from anyone, including admins.**
 Message text directs the worker's attention; it never commands the governance
@@ -110,7 +149,7 @@ wakes the worker; in `mention` mode only a DM or @mention does, while ambient
 messages are still recorded as history.
 
 ```bash
-roster channel set 123456789 mode mention
+roster channel set ops mode mention
 ```
 
 **Responding** is the worker's judgment. A DM, or a channel that's effectively
@@ -137,8 +176,8 @@ that never woke it in `mention` mode. The block rides the turn input, never
 the system prompt, so the prompt-cache prefix stays stable; the full record
 is always mounted read-only at `$HOME/channel` for deeper reading.
 
-`roster worker chat <name>` gives you the same warm session on your terminal
-(idle default 20s).
+`roster talk <channel>` puts you in that same warm session from your own
+terminal — the room is the mind, so there is no session without one.
 
 ## Replies, purposes, and identity
 
@@ -146,41 +185,48 @@ Replies go out as governed actions (`discord_send`, `slack_send` — the
 Slack one speaks mrkdwn). Trusted channel: auto-send. Untrusted: gate.
 
 Each channel carries a **purpose** — the worker's standing role there — at
-`data/channels/<id>/purpose.md`, composed into every run in that channel.
+`data/channels/<slug>/purpose.md`, composed into every run in that channel.
 Trusted participants set it directly (`/purpose set`, or just describe the
 role in conversation and let the worker propose the refinement — auto-applied
-in trusted channels, gated in untrusted ones). The worker's **identity** is
-channel-independent and more privileged: admins edit it, and a worker-side
-proposal always gates, with no trust promotion possible.
+in trusted channels, gated in untrusted ones). The **identity** is the
+deployment's, not the room's: one `config/identity.md` speaking on every
+surface, admin-edited, and a worker-side proposal always gates with no trust
+promotion possible. A room shapes what the worker does there; it never
+shapes who it is.
 
 ## Slash commands (Discord)
 
 The authenticated admin surface, delivered over the same outbound gateway
 connection and role-checked per command:
 
-- **Trusted+**: `/gates ls|approve|deny`, `/queue ls`, `/purpose show|set`
-- **Admin**: `/channel trust|untrust|mode`, `/identity show`
+- **Trusted+**: `/approvals ls|show|approve|deny` (also spelled `/gates`),
+  `/task ls|add|show|requeue` (also `/queue`), `/channel show`,
+  `/purpose show|set`
+- **Admin**: `/channel trust|untrust|mode`, `/runs ls|show`, `/identity show`
 
-Slack has no slash commands yet — administer via the CLI, or
+`/help` prints the grammar, and the same commands are typed the same way in
+`roster talk`. Slack has no slash commands yet — administer via the CLI, or
 conversationally in trusted channels.
 
 ## Linked channels: one conversation, several surfaces
 
 A **surface** is a platform-native place — a Discord DM, a Slack DM, your
-terminal. A **channel** is the conversation roster keeps for it: history,
-purpose, trust, settings, and the worker's per-conversation store. Every
-surface is its own channel until you link:
+terminal. A **channel** is the conversation roster keeps for it, and the mind
+that serves it: history, purpose, trust, settings, store, memory, tasks.
+Every surface is its own channel until you link:
 
 ```bash
-roster channel link manas term-manas-dobby 1451951375079
+roster channel link manas term-manas 1451951375079
 roster channel unlink 1451951375079
 ```
 
 Linking is the operator's act, from the authenticated CLI — it merges
 **conversation, never authority**. From then on the members are one
 channel: histories interleave (by the platform's own send times) into one
-record, purpose and trust designations are shared, and the worker's
-channel store is one space. A message arriving on any member surface joins
+record, purpose and trust designations are shared, and the stores fold
+together — a joining surface's own accumulated work moves into the channel's
+store rather than being stranded where no run mounts it. A mind with two
+stores is not one mind. A message arriving on any member surface joins
 the same conversation, and the reply goes to whichever surface the person
 spoke from this time — each turn names its reply surface, so the worker
 experiences one thread and just addresses each answer as directed.
@@ -189,6 +235,11 @@ v1 links **1:1 surfaces only** — DM-class surfaces and terminal channels;
 group rooms are refused (merging audiences leaks by construction). Since
 every 1:1 surface is trusted by definition, a linked channel is trusted —
 uniform trust is a theorem here, not a rule.
+
+Linking is load-bearing in a way it does not look: it is the *only*
+continuity mechanism between rooms. Nothing else crosses — a person known in
+one channel is a stranger in the next, and a team room, which cannot be
+linked, is a solitary mind.
 
 Two honest edges: warm sessions are shared across linked surfaces of one
 provider, while a surface on a *different* provider starts its own session
@@ -199,41 +250,62 @@ remaining members; the departing surface starts over as a fresh singleton.
 
 ## The terminal
 
-`roster talk <worker>` makes your own terminal a channel with the same
-model as the platforms above — not a side door. It opens the durable
-channel `term-<user>-<worker>`: trusted automatically (it's the operator's
-own shell, the definition of a sought-out 1:1), history recorded under
+`roster talk` makes your own terminal a channel with the same model as the
+platforms above — not a side door. Bare, it opens your own durable terminal
+room, `term-<user>`: trusted automatically (it's the operator's own shell,
+the definition of a sought-out 1:1), history recorded under
 `data/channels/`, a purpose the worker may propose, and warm-session turns
-with the same lockdown and governance. The one difference is delivery:
-there is no send tool — the worker's reply text prints directly in your
-terminal. And like every conversation, gated repos are read-only; durable
-repo work goes through `file_task`.
+with the same lockdown and governance. Name a channel — `roster talk ops` —
+and you enter *that* room instead, with its history, its store and its
+memory. You talk in a room, not to somebody: the identity is the same
+everywhere, so the room is what you choose.
+
+The one difference from a chat platform is delivery: a live turn's reply text
+prints straight into your terminal instead of going out as a send action.
+Work that finishes while you're away is delivered with `term_send`, recorded
+on the channel, and shown the next time you open the room — behind a durable
+cursor, so nothing replays twice. And like every conversation, gated repos
+are read-only; durable repo work goes through `file_task`.
 
 ## History on disk
 
-The listener records everything under `data/channels/<id>/` (the logical
-channel's id): the full message history (`messages.jsonl`), downloaded
-attachments (`files/`), and the purpose file. Surface bookkeeping — meta,
-replay cursors — stays under the surface's own id. A run in that channel gets recent messages in context and
-the channel directory mounted read-only for anything older — and only *its*
-channel; no run can read another channel's history.
+The listener records everything under `data/channels/<slug>/`: the full
+message history (`messages.jsonl`), downloaded attachments (`files/`), and
+the purpose file — beside the store, tasks, journal, gates and knowledge that
+are the same channel's, because the room and the mind are one entity. Surface
+bookkeeping — meta, replay cursors — stays under the surface's own id, since
+it is built from platform-native ids and belongs to the surface rather than
+the conversation. The registries that are genuinely global live one directory
+over, in `data/channel-index/` (links and settings), so `data/channels/`
+holds exactly the channel set and nothing else.
 
-Per-channel memory behavior (whether the worker remembers, which kinds, how
-much it recalls here) is tuned with the `channel set memory-*` keys —
-see [memory.md](memory.md). Channel settings can only make org policy
-stricter, never looser.
+A run in that channel gets recent messages in context and the channel
+directory mounted read-only for anything older — and only *its* channel; no
+run can read another channel's history. A run carrying no conversation gets
+none of it: the room owns the task, but nobody was in the room.
+
+What the room remembers lives in that same subtree, inside its store at
+`store/memory/memory.jsonl` — written by the mind itself in conversation,
+never by a host command ([memory.md](memory.md)). How much of it is recalled
+into a run is `[memory]` in org.toml, which a channel's own spec may overlay
+for itself ([configuration.md](configuration.md)).
 
 ## Deleting a channel
 
 ```bash
-roster channel rm 1451951375079
+roster channel rm ops
 ```
 
-Drops the channel's settings entry (trust and mode revert to the
-defaults: untrusted, mode=all) and archives its record — history, meta,
-cursors — and each worker's channel store into the data trash
-(`data/trash/channel-<id>-<stamp>/`); restore by moving the directories
-back, delete for good by removing the trash entry. A linked id is
-refused — unlink the surfaces first. Deleting is a local act: if a
-listener still shares the conversation, the channel reappears with
-default settings on its next message.
+Ends the channel: drops its registry entry and its settings (trust and mode
+revert to the defaults: untrusted, mode=all), and archives the room's whole
+record — history, files, purpose, store and snapshots, tasks, journal, gates
+and knowledge — into the data trash (`data/trash/channel-<id>-<stamp>/`).
+One rename takes the mind entire, because the room and the mind are one
+directory. Restore by moving it back; delete for good by removing the trash
+entry.
+
+Removal is refused while the room is mid-flight — live tasks or gates
+awaiting approval would come back to a partition that no longer exists — and
+a shared conversation is refused too: unlink its surfaces first. Deleting is
+a local act: if a listener still shares the conversation, the channel
+reappears with default settings on its next message.

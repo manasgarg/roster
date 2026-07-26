@@ -1,8 +1,9 @@
 # Repos: gated host repositories
 
-A **host-repo connection** grants a worker a git repository that lives on
-the host. Like every capability, it is added to the roster first and then
-made available per worker or org-wide ([connections.md](connections.md)):
+A **host-repo connection** grants a git repository that lives on the host.
+Like every capability, it is added to the roster first and then made
+available deployment-wide or narrowed to named channels
+([connections.md](connections.md)):
 
 ```toml
 # connections/research-kb.toml
@@ -10,7 +11,7 @@ kind  = "host-repo"
 path  = "/home/you/research-kb.git"   # a bare repository
 write = "gated"                       # or "ro" (the default)
 
-[grant.dobby]
+[grant.org]                           # or [grant.<channel-slug>]
 ```
 
 A `ro` repo simply mounts read-only at `$HOME/mnt/<name>`. A **gated**
@@ -21,12 +22,17 @@ never write a canonical ref, so history cannot be rewritten from inside a
 box, and `git log main` is the audit trail — authored, commit by commit,
 in the worker's own name.
 
-**The knowledge repo.** Each worker's long-standing knowledge repository
-(`data/workers/<name>/knowledge/repo.git`, created by `roster worker
-init`) is simply a gated repo under an implicit connection named
-`knowledge` — no connection file needed; a file that names a `knowledge`
-host-repo connection for the worker takes over. Everything below applies
-to it and to any other gated repo alike.
+**The knowledge repo.** Each channel's long-standing knowledge repository
+(`data/channels/<slug>/knowledge/repo.git`) is simply a gated repo under an
+implicit connection named `knowledge` — no connection file needed; a file
+that names a `knowledge` host-repo connection for that channel takes over.
+It is created on first use, not when the channel is added: a room that never
+writes durable knowledge never gets a repo. Everything below applies to it
+and to any other gated repo alike.
+
+A knowledge repo belongs to one channel and mounts into that channel's runs
+only. A repo shared between rooms is a deliberate operator act: one
+host-repo connection, granted to each.
 
 ## How runs write a gated repo
 
@@ -48,7 +54,7 @@ mode. The worker commits as it goes and lands its branch with the
    deletion count against `max_deletions_ungated` — a bulk wipe waits for
    a human gate (`confirm_bulk_delete`), everything else lands unattended.
 3. In the repo's serialized integration lane (one lane per repository, no
-   matter how many workers push to it), `main` advances to the pushed
+   matter how many channels push to it), `main` advances to the pushed
    head — fast-forward only, compare-and-swap on the old value.
 
 If `main` moved first (another run landed), the push is refused with
@@ -106,39 +112,59 @@ information-flow property, enforced by provisioning:
 person-data.**
 
 This is the **clean-room rule**, and it is this connection kind's own
-write contract — a predicate the host-repo path evaluates over the run
-provenance roster records for every run (which provider, channel, and
-user it served; whether interaction content entered it). Roster's job is
-to keep that record true; what it means for repo access is decided here.
+write contract — a predicate the host-repo path evaluates over a run's
+**exposure**: what actually entered the run, declared by the host at the
+run's birth and written into `run-context.json` beside the run record.
+Roster's job is to keep that declaration true; what it means for repo
+access is decided here.
 
-A run either **carried interaction content** — channel sessions, relay
-tasks, continuations with channel context — or it didn't:
-trigger-fired, admin-filed, self-filed, or ad-hoc, with a prompt and no
-participants.
+Exposure has two values. A run is **clean** when no utterance, participant
+identifier, room history or room memory reached it — sessions and relays
+are never clean; recurring templates, `file_task` filings, operator filings
+and `roster channel run` are. Everything else is **conversation**, which is
+also the default: a field nobody set must never open the door, so a
+producer that forgets to declare costs itself a read-only clone rather than
+the guarantee. Under the declaration sits a structural floor — a run
+carrying a participant id or a message id is exposed whatever it claims.
 
-| Run | Gated-repo clones |
-|---|---|
-| carried interaction content | read-only, push refused |
-| clean-room eligible | writable, push granted |
+Two things are deliberately *not* evidence. The **channel** a run belongs
+to says who owns it, not who was in it: a queued task belongs to a room
+without anyone being present, and every run belongs to a channel, so
+reading channel identity here would mark every run exposed and quietly
+weld every gated repo shut. **Role** is authority, not exposure: an
+operator's own `host-op` invocation from the CLI has a role and no
+conversation whatsoever.
 
-The model never chooses its privilege; the run's provenance does. The
-enforcement point is the ref write — the push refuses a run that carried
-interaction content — backed by the read-only mount. Reading is fine —
-world→person is the safe direction. Stated honestly: `self/runs/` mounts
-the worker's raw past transcripts into every run, clean-room ones
-included, so the mount-level guarantee is narrower than it once was — a
-worker is scoped to trusted channels, and that scoping is what makes the
-trade acceptable. The participant scan still checks pushed files against
-the current run's participants. (The worker's [store](store.md) is
-deliberately outside this system: it mounts read-write in every run, and
+| Run | Gated-repo clones | Room record | Room memory |
+|---|---|---|---|
+| carried interaction content | read-only, push refused | mounted | readable (writable in a live session) |
+| clean-room eligible | writable, push granted | absent | an empty directory |
+
+The model never chooses its privilege; the host's declaration does, and
+nothing a box can write carries it. The predicate is evaluated **once per
+run** and feeds all three consumers — the gated-repo clones, the room-record
+mount, and memory — so a clean run cannot hold both a writable clone and the
+room's account of its people; its memory directory is masked empty rather
+than merely unwritable. An unreadable or missing run context fails
+closed as conversation. The enforcement point is the ref write — the push
+refuses a run that carried interaction content — backed by the read-only
+mount. Reading is fine: world→person is the safe direction.
+
+Stated honestly: `self/runs/` mounts raw past transcripts into every run of
+that channel, clean-room ones included, so within one room the mount-level
+guarantee is narrower than the push guarantee. It reaches no further than
+the room, though — `state/runs/<slug>/` holds one channel's record, and no
+run sees another's. The participant scan still checks pushed files against
+the current run's participants. (The [store](store.md) is deliberately
+outside this system: it mounts read-write in every run of its channel, and
 the discretion about what lands there is the worker's own.)
 
 **The bridge.** A conversation that surfaces something worth durable
 research files a task (`file_task`) instead of writing the repo. The filed
-task is worker-only by construction, so it runs clean-room eligible with
-writable clones. That makes the task prompt the entire residual leak
-surface — one paragraph per crossing, journaled and scannable — instead
-of a wide border of bulk file writes.
+task belongs to the room but carries none of its content, so it runs
+clean-room eligible with writable clones. That makes the task prompt the
+entire residual leak surface — one paragraph per crossing, journaled and
+scannable — instead of a wide border of bulk file writes.
 
 **The scan.** The host knows exactly who was in the filing run, so it
 checks `file_task` prompts from runs that carried interaction content
@@ -148,7 +174,7 @@ a legible reason — "names a conversation participant; that belongs in
 memory" — and journaled. Stated honestly: paraphrase still passes the
 scan. The scan polices the choke point; the hard guarantees are the
 read-only clone and the refused push. The scan belongs to gated repos:
-a worker granted none has nothing it protects, and the scan does not
+a channel granted none has nothing it protects, and the scan does not
 engage.
 
 The org-wide default is `write_from = "clean-room"` in `org.toml
@@ -158,18 +184,18 @@ contract in its connection file — `write_from = "any-run"` on a
 permissive scratch repo coexists with a strict default (and the reverse) —
 the connection's word beats the org default for that repo. Limits (file
 size, repo size, the deletion gate) are in
-[configuration.md](configuration.md); per-worker overlays can tighten
+[configuration.md](configuration.md); a channel's overlay can tighten
 them but never loosen.
 
 ## Current limitations
 
 - One limit set (`[knowledge]` file size, repo size, deletion gate)
-  applies to every gated repo a worker touches — only the `write_from`
+  applies to every gated repo a channel touches — only the `write_from`
   contract is per-connection so far.
 - Gated connections must point at a **bare** repository; config refuses a
   checkout (advancing a checked-out branch would desync its worktree).
 - No owner command for redacting content that made it into `main`'s
   history — that's git surgery by hand today.
 - No automatic remote mirror of gated repos — they live where their path
-  says; the per-worker knowledge repo sits in the data root, which is your
+  says; a channel's knowledge repo sits in the data root, which is your
   backup set.

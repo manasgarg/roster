@@ -1,26 +1,37 @@
 # The store
 
-Every worker has one durable directory: `data/workers/<name>/store/`,
-bind-mounted read-write at `$HOME/store` in **every** run — chat session,
-queued task, CLI run alike. It is the worker's own space: no reserved
-layout, no filename rules, no review gate. Notes, records, working files,
-project directories, whole git repositories — the worker organizes it the
-way it wants to find things again, and the briefing tells it so.
+Every channel has one durable directory: `data/channels/<slug>/store/`,
+bind-mounted read-write at `$HOME/store` in **every** run that channel owns
+— chat session, queued task, CLI run alike. It is that room's own space: no
+review gate, and beyond two names the host reads (`memory/`, below, and
+`prompt.md`, the worker's own standing notes) no reserved layout and no
+filename rules. Notes, records, working files, project directories, whole
+git repositories — the worker organizes it the way it wants to find things
+again, and the briefing tells it so. Linked surfaces are one channel, so
+they share one store by construction.
+
+No other channel can reach it. The store is not scoped by a rule the model
+is asked to observe; it is simply the only store bind-mounted into that
+container, which is what makes the channel a real confidentiality boundary
+(P1 in [security.md](security.md)).
 
 The store is an ordinary [connection](connections.md) under the hood — an
 auto-provisioned rw host-dir grant — which is why it appears in
 `roster connection ls` alongside everything else.
 
-## Interaction memory lives here
+## The room's memory
 
-The memory practice belongs to the worker: the briefing teaches it to
-consult its memory (`store/memory/`) when someone rings familiar,
-record what deserves keeping, and carry person-facts with discretion —
-what someone says in a private conversation isn't material for another
-room. The store mounts read-write in every run, whether or not
-conversation content is present; unlike
-[gated repos](repos.md), cross-channel discretion here is the worker's
-conduct, not a storage boundary.
+A conversation's memory of its people lives inside its own store, at
+`$HOME/store/memory/memory.jsonl` — nowhere another room can read. The
+practice belongs to the worker: it consults that file when someone rings
+familiar and records what deserves keeping; the host only reads a bounded
+window of it into each run's input ([memory.md](memory.md)).
+
+Writing it is the room's privilege. The memory directory is read-write in
+the room's own interactive runs and mounts **read-only** in the tasks that
+room files — a task may use what the room knows and report anything new back
+there, where a later turn can record it. Runs that serve no conversation get
+an empty directory in its place.
 
 ## The host's side of the bargain
 
@@ -31,29 +42,34 @@ execution vector, and this rule is the whole defense.
 
 **Snapshots.** After every run that changed the store (and on a daily
 sweep), the host takes an rsync snapshot into
-`data/workers/<name>/store-snapshots/`, hardlinked against the previous
+`data/channels/<slug>/store-snapshots/`, hardlinked against the previous
 one so N snapshots cost roughly one full copy plus deltas. The last 14
-are kept (`[storage] store.snapshots` in org.toml; `0` disables). The
-snapshot pass holds the store lock, so a git repo inside is never
-captured mid-write, and it records an itemized change list in the run
-dir (`store-changes.txt`) — "what did run X change?" stays answerable.
+are kept (`[store] snapshots` in org.toml; `0` disables). A pass that
+finds nothing changed keeps no snapshot, so an idle channel's history
+doesn't rotate away. The snapshot pass holds the store lock, so a git
+repo inside is never captured mid-write, and it records an itemized
+change list in the run dir (`store-changes.txt`) — "what did run X
+change?" stays answerable.
 
 Snapshots protect against **bad runs, not disk loss** — they live on the
 same disk, inside the data root. Disk loss remains what your backup of
 `data/` is for.
 
 **Restore** is a real command, and it is always undoable — the current
-state is snapshotted before it is overwritten:
+state is snapshotted before it is overwritten. There is one store per
+channel, so a restore covers the whole of it, the room's memory included;
+only the coordination locks under `store/.locks/` stay out of both
+snapshot and restore, being state rather than content:
 
 ```bash
-roster worker restore dobby --list          # available snapshots
-roster worker restore dobby                 # newest
-roster worker restore dobby --from 20260719-104432.512
+roster channel restore discord-rototo-general --list     # available snapshots
+roster channel restore discord-rototo-general            # newest
+roster channel restore discord-rototo-general --from 20260719-104432.512
 ```
 
 ## Concurrency between instances
 
-Several runs of one worker can hold the store read-write at once.
+Several runs of one channel can hold its store read-write at once.
 Coordination is `flock(2)` on files under `store/.locks/` — bind mounts
 share the inode, so a lock taken in one box excludes every other box and
 the host, and the kernel releases it if the holder dies. The box ships
@@ -73,27 +89,6 @@ sharing one checkout is how repos corrupt; the briefing says so.)
 The locks are advisory — a run that skips them can tear a shared file.
 That is an accepted failure mode: contention is rare, and the recovery is
 a restore, not data loss.
-
-## The channel store: per-conversation space
-
-Beside the global store, each conversation gets its own durable space —
-`data/workers/<name>/channel-stores/<channel>/`, mounted read-write at
-`$HOME/channel/store` in exactly the runs that serve that channel (live
-sessions and tasks carrying its context; a clean task gets neither the
-history nor the store — conversation material follows the conversation).
-Keyed by (worker × channel): linked surfaces share it by construction, and
-two workers serving one channel never share a filesystem. The briefing
-tells the worker what belongs here: material for this room and its people,
-not its global working life.
-
-Channel stores ride the same snapshot rotation as the store (a reserved
-`.channel-stores/` subtree in each snapshot), and restore can pick either
-side:
-
-```bash
-roster worker restore dobby                      # the global store
-roster worker restore dobby --channel manas      # one conversation's space
-```
 
 ## Other granted directories
 

@@ -5,12 +5,20 @@
 //! outside the code, in three roots:
 //!
 //!   config  $XDG_CONFIG_HOME/roster   (~/.config/roster)     hand-edited only
-//!     org.toml  providers.toml  workers/<name>/{worker.toml,identity.md}
+//!     identity.md  org.toml  providers.toml
+//!     connections/<name>.toml  channels/<slug>/channel.toml
 //!   data    $XDG_DATA_HOME/roster     (~/.local/share/roster)  durable — THE BACKUP SET
-//!     vault/  ca/  channels/<id>/  audit/*.jsonl
-//!     workers/<name>/{queue,journal,gates,memory.jsonl,knowledge}
+//!     vault/  ca/  channel-index/  audit/*.jsonl  trash/
+//!     channels/<slug>/{store,store-snapshots,tasks,journal,gates,
+//!                      knowledge,skills,messages.jsonl,files,purpose.md}
 //!   state   $XDG_STATE_HOME/roster    (~/.local/state/roster)  reconstructible/prunable
-//!     runs/<run-id>/  identity/  locks/  outbox/  trigger-state.json
+//!     runs/<slug>/<run-id>/  identity/  locks/  outbox/
+//!
+//! One deployment is one identity; one channel is one mind. Everything the
+//! model writes hangs off `data/channels/<slug>/` — that subtree IS the
+//! channel, which is what makes rooms separate filesystems rather than a
+//! convention (docs/plans/one-identity-one-room.md). What the operator
+//! authors stays deployment-wide in `config/`.
 //!
 //! Self-contained mode: if `ROSTER_ROOT` is set, the three roots are
 //! `$ROSTER_ROOT/{config,data,state}` — for tests, scratch deployments, and
@@ -45,8 +53,8 @@ pub fn state_root() -> PathBuf {
     base("XDG_STATE_HOME", ".local/state", "state")
 }
 
-/// A worker handle may arrive as a bare name ("dobby") or a subject
-/// ("org/dobby"); directories are keyed by the bare name.
+/// A channel handle may arrive as a bare slug ("dobby") or a subject
+/// ("org/dobby"); directories are keyed by the bare slug.
 pub fn short_worker(worker: &str) -> &str {
     worker.rsplit('/').next().unwrap_or(worker)
 }
@@ -68,6 +76,33 @@ pub fn connections_dir() -> PathBuf {
     config_root().join("connections")
 }
 
+/// The deployment's identity — who this Roster *is*, on every surface it
+/// speaks through. There is exactly one
+/// (docs/plans/one-identity-one-room.md): a second persona is a second
+/// deployment under its own `ROSTER_ROOT`, not a second file here.
+pub fn identity_file() -> PathBuf {
+    config_root().join("identity.md")
+}
+
+/// Per-channel config — optional, and only ever *narrowing*. A channel with
+/// no directory here runs on the deployment's policy, which is the normal
+/// case; nothing machine-writes into it.
+pub fn channels_config_dir() -> PathBuf {
+    config_root().join("channels")
+}
+
+pub fn channel_config_dir(slug: &str) -> PathBuf {
+    channels_config_dir().join(slug)
+}
+
+/// A channel's spec: grants and budgets it narrows, and its settings.
+pub fn channel_spec_file(slug: &str) -> PathBuf {
+    channel_config_dir(slug).join("channel.toml")
+}
+
+/// Where worker specs used to live. Nothing is read from here — these two
+/// survive so the loader can *detect* an unmigrated deployment and refuse it
+/// by name, rather than booting with none of its grants.
 pub fn workers_dir() -> PathBuf {
     config_root().join("workers")
 }
@@ -92,39 +127,26 @@ pub fn ca_dir() -> PathBuf {
     data_root().join("ca")
 }
 
-// ── data: per-worker footprint (one subtree = one worker; D11 export) ────────
-
-pub fn workers_data_dir() -> PathBuf {
-    data_root().join("workers")
-}
-
-pub fn worker_data_dir(worker: &str) -> PathBuf {
-    workers_data_dir().join(short_worker(worker))
-}
-
-pub fn worker_queue_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("queue")
-}
+// ── data: per-channel footprint (one subtree = one mind; D11 export) ─────────
 
 /// The TMS partition document (docs/work.md).
-pub fn worker_tasks_file(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("tasks").join("tasks.json")
+pub fn channel_tasks_file(channel: &str) -> PathBuf {
+    channel_dir(channel).join("tasks").join("tasks.json")
 }
 
 /// The TMS journal: completed/failed tasks and expired templates, append-only.
-pub fn worker_tasks_journal(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("tasks").join("journal.jsonl")
+pub fn channel_tasks_journal(channel: &str) -> PathBuf {
+    channel_dir(channel).join("tasks").join("journal.jsonl")
 }
 
-/// The box-facing view of a worker's partition (state: rewritten in place on
+/// The box-facing view of a channel's partition (state: rewritten in place on
 /// every mutation so live bind mounts stay fresh; edits to it are scratch).
-pub fn tms_view_file(worker: &str) -> PathBuf {
+pub fn tms_view_file(channel: &str) -> PathBuf {
     state_root()
         .join("tms-view")
-        .join(format!("{}.json", short_worker(worker)))
+        .join(format!("{}.json", short_worker(channel)))
 }
 
-/// Recurrence cursors (last spawn per template) — reconstructible state.
 /// Where the running daemon records its gateway binding (port, addresses,
 /// config root, pid) — how the CLI, boxes, and probes find the gateway
 /// without assuming the well-known port.
@@ -132,54 +154,63 @@ pub fn gateway_state_file() -> PathBuf {
     state_root().join("gateway.json")
 }
 
+/// Recurrence cursors (last spawn per template) — reconstructible state.
 pub fn tms_cursors_file() -> PathBuf {
     state_root().join("tms-cursors.json")
 }
 
-pub fn worker_journal_file(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("journal").join("events.jsonl")
+pub fn channel_journal_file(channel: &str) -> PathBuf {
+    channel_dir(channel).join("journal").join("events.jsonl")
 }
 
-/// The worker's durable store — the auto-provisioned rw host-dir connection
-/// every worker gets, mounted at `$HOME/store` in every run.
-pub fn worker_store_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("store")
+/// The channel's durable store — everything the model keeps between runs in
+/// this room, mounted rw at `$HOME/store`. Its `memory/` subdirectory is the
+/// room's account of its people.
+pub fn channel_store_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("store")
 }
 
 /// Rotating rsync snapshots of the store (backups protect against bad runs,
 /// not disk loss — see docs/plans/worker-environment.md).
-pub fn worker_store_snapshots_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("store-snapshots")
+pub fn channel_store_snapshots_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("store-snapshots")
 }
 
-/// The worker's per-channel durable spaces, keyed (worker × logical
-/// channel): conversation-scoped material, mounted rw at
-/// `$HOME/channel/store` in runs serving that channel. Worker-keyed on
-/// disk — two workers serving one channel never share a filesystem.
-pub fn worker_channel_stores_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("channel-stores")
+pub fn channel_knowledge_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("knowledge")
 }
 
-pub fn worker_channel_store_dir(worker: &str, channel_id: &str) -> PathBuf {
-    worker_channel_stores_dir(worker).join(channel_id)
+/// The channel's host-canonical skills (mind/skills.rs): a bare repo the box
+/// never touches directly — runs mount a materialized checkout.
+pub fn channel_skills_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("skills")
 }
 
-pub fn worker_knowledge_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("knowledge")
+pub fn channel_gates_pending_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("gates").join("pending")
 }
 
-/// The worker's host-canonical skills (worker/skills.rs): a bare repo the
-/// box never touches directly — runs mount a materialized checkout.
-pub fn worker_skills_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("skills")
+pub fn channel_gates_resolved_dir(channel: &str) -> PathBuf {
+    channel_dir(channel).join("gates").join("resolved")
 }
 
-pub fn worker_gates_pending_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("gates").join("pending")
+/// Registries that are genuinely global, kept OUT of `data/channels/` so a
+/// `read_dir` there returns exactly the channel set and nothing else. Every
+/// enumerator — dispatch, gates, the CLI — walks that directory; leaving
+/// loose JSON beside the channels means each one carries a filter, and one
+/// of them eventually forgets.
+pub fn channel_index_dir() -> PathBuf {
+    data_root().join("channel-index")
 }
 
-pub fn worker_gates_resolved_dir(worker: &str) -> PathBuf {
-    worker_data_dir(worker).join("gates").join("resolved")
+/// slug → member surface ids.
+pub fn channel_links_file() -> PathBuf {
+    channel_index_dir().join("links.json")
+}
+
+/// Per-channel trust and response mode, keyed by slug.
+pub fn channel_settings_file() -> PathBuf {
+    channel_index_dir().join("settings.json")
 }
 
 // ── data: channels and the permanent record ──────────────────────────────────
@@ -188,8 +219,11 @@ pub fn channels_dir() -> PathBuf {
     data_root().join("channels")
 }
 
-pub fn channel_dir(channel_id: &str) -> PathBuf {
-    channels_dir().join(channel_id)
+/// One channel's whole footprint: everything the model writes in that room.
+/// Accepts a bare slug or a subject (`org/<slug>`) — the two name the same
+/// room, and half the callers hold one form, half the other.
+pub fn channel_dir(channel: &str) -> PathBuf {
+    channels_dir().join(short_worker(channel))
 }
 
 /// Human identity of a channel (platform, server, name) — written by the
@@ -230,14 +264,14 @@ pub fn runs_dir() -> PathBuf {
 /// One worker's complete run history — the box mounts this read-only at
 /// `$HOME/self/runs` (a worker is scoped to channels that can be trusted,
 /// so its own raw record — transcripts included — is its to read).
-pub fn worker_runs_dir(worker: &str) -> PathBuf {
+pub fn channel_runs_dir(worker: &str) -> PathBuf {
     runs_dir().join(short_worker(worker))
 }
 
 /// Where a NEW run's dir is created. `runlog::start` is the only creator;
 /// everything else resolves through `run_dir`.
 pub fn new_run_dir(worker: &str, run_id: &str) -> PathBuf {
-    worker_runs_dir(worker).join(run_id)
+    channel_runs_dir(worker).join(run_id)
 }
 
 /// Resolve an existing run's dir: the per-worker layout
@@ -272,8 +306,10 @@ pub fn lock_file(name: &str) -> PathBuf {
     locks_dir().join(format!("{name}.flock"))
 }
 
-pub fn worker_listener_lock(worker: &str) -> PathBuf {
-    locks_dir().join(format!("{}.lock", short_worker(worker)))
+/// The lock a platform listener holds so two servers never both connect the
+/// same bot. Keyed on the credential: one deployment is one bot per platform.
+pub fn listener_lock(credential: &str) -> PathBuf {
+    locks_dir().join(format!("{credential}.lock"))
 }
 
 pub fn outbox_dir() -> PathBuf {
@@ -308,10 +344,12 @@ pub fn egress_note_marker() -> PathBuf {
 mod tests {
     use super::*;
 
-    /// Worker paths accept both bare names and subjects.
+    /// Channel paths accept a bare slug or a subject: they name the same
+    /// room, and half the callers hold one form, half the other.
     #[test]
-    fn worker_handles_normalize() {
-        assert_eq!(worker_data_dir("dobby"), worker_data_dir("org/dobby"));
-        assert_eq!(worker_queue_dir("org/dobby").file_name().unwrap(), "queue");
+    fn channel_handles_normalize() {
+        assert_eq!(channel_dir("dobby"), channel_dir("org/dobby"));
+        assert_eq!(channel_store_dir("org/dobby").file_name().unwrap(), "store");
+        assert_eq!(channel_store_dir("dobby"), channel_store_dir("org/dobby"));
     }
 }

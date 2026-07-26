@@ -5,7 +5,7 @@
 //! mirrors the grammar table below.
 
 use super::discord::{purpose_path, set_channel_mode, set_channel_trust};
-use crate::worker::memory::RunContext;
+use crate::mind::memory::RunContext;
 use std::collections::HashMap;
 
 pub struct SlashCall {
@@ -35,7 +35,7 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
     ("approvals", "approve", &["id"], "approve and execute"),
     ("approvals", "deny", &["id"], "record the refusal"),
     ("task", "ls", &[], "tasks, newest first"),
-    ("task", "add", &["prompt"], "file a task for this worker"),
+    ("task", "add", &["prompt"], "file a task for this room"),
     ("task", "show", &["id"], "one task: state, gates, prompt"),
     (
         "task",
@@ -43,7 +43,7 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
         &["id"],
         "put a stuck task back to waiting",
     ),
-    ("runs", "ls", &[], "this worker's recent sessions"),
+    ("runs", "ls", &[], "this room's recent sessions"),
     ("runs", "show", &["run"], "one session's record"),
     ("channel", "show", &[], "this channel's settings"),
     ("channel", "trust", &[], "participants here may administer"),
@@ -61,19 +61,9 @@ const GRAMMAR: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("purpose", "show", &[], "this channel's purpose"),
     ("purpose", "set", &["text"], "set this channel's purpose"),
-    (
-        "worker",
-        "show",
-        &[],
-        "this worker: tasks, approvals, memory",
-    ),
-    (
-        "worker",
-        "trust",
-        &[],
-        "per-action trust and earned history",
-    ),
-    ("identity", "show", &[], "the worker's fixed identity"),
+    ("status", "", &[], "this room at a glance: tasks, approvals"),
+    ("actions", "", &[], "per-action trust and earned history"),
+    ("identity", "show", &[], "this deployment's fixed identity"),
 ];
 
 fn usage(cmd: &str, sub: &str, args: &[&str]) -> String {
@@ -107,6 +97,7 @@ fn canonical(cmd: &str) -> &str {
     match cmd {
         "gates" => "approvals",
         "queue" => "task",
+        "worker" => "status",
         other => other,
     }
 }
@@ -301,6 +292,14 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
+            // The identity is the deployment's — one file, answering on every
+            // surface — so approving a rewrite of it reaches far outside the
+            // room the approver is trusted in. `/identity show` already needs
+            // admin; approving a change to it cannot need less.
+            if rank < 2 && crate::action::gate::load(&id).is_some_and(|g| g.executor == "identity")
+            {
+                return denied("server admins (an identity change is deployment-wide)");
+            }
             match crate::action::execute_gate(&id, caller, None).await {
                 Ok(g) => format!("Approved `{}` ({}).", g.id, g.intent),
                 Err(e) => format!("Could not approve `{id}`: {e}"),
@@ -573,7 +572,7 @@ pub async fn run(
                 Err(e) => format!("Could not set purpose: {e}"),
             }
         }
-        ("worker", "show") => {
+        ("status", "") => {
             if rank < 2 {
                 return denied("server admins");
             }
@@ -599,10 +598,10 @@ pub async fn run(
                 .filter(|g| g.state == "pending")
                 .count();
             format!(
-                "{worker}\ntasks: {queue_line}\npending approval: {gates}\nfull detail: roster worker show {worker}"
+                "{worker}\ntasks: {queue_line}\npending approval: {gates}\nfull detail: roster channel show {worker}"
             )
         }
-        ("worker", "trust") => {
+        ("actions", "") => {
             if rank < 2 {
                 return denied("server admins");
             }
@@ -624,7 +623,7 @@ pub async fn run(
                 format!("{worker} has no action grants — it can propose nothing.")
             } else {
                 format!(
-                    "{worker}'s action trust:\n{}\nrules and promotion: roster worker trust {worker}",
+                    "{worker}'s action trust:\n{}\nrules and promotion: roster channel actions {worker}",
                     lines.join("\n")
                 )
             }
@@ -633,11 +632,11 @@ pub async fn run(
             if rank < 2 {
                 return denied("server admins");
             }
-            match std::fs::read_to_string(crate::run::boxed::identity_path(worker)) {
+            match std::fs::read_to_string(crate::run::boxed::identity_path()) {
                 Ok(p) if !p.trim().is_empty() => {
-                    format!("{worker}'s identity:\n```\n{}\n```", p.trim())
+                    format!("This deployment's identity:\n```\n{}\n```", p.trim())
                 }
-                _ => format!("{worker} has no identity.md set."),
+                _ => "This deployment has no identity.md set.".into(),
             }
         }
         _ => "Unknown command — /help lists them.".into(),
@@ -681,6 +680,59 @@ mod tests {
         assert!(complete("hello /wor", 10, "w").1.is_empty());
         // beyond the last argument → nothing
         assert!(complete("/gates ls extra ", 16, "w").1.is_empty());
+    }
+
+    /// An identity gate rewrites `config/identity.md`, which answers on every
+    /// surface this deployment speaks through. Trust is earned per room, so a
+    /// participant trusted in one room must not be able to rewrite who the
+    /// deployment is everywhere else — `/identity show` already needs admin.
+    #[test]
+    fn a_trusted_participant_cannot_approve_an_identity_change() {
+        // Sync test + block_on: the env guard must outlive every call, and
+        // holding a MutexGuard across an await is a lint (and a deadlock
+        // waiting to happen).
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        let pending = |id: &str, intent: &str, executor: &str| crate::action::gate::Gate {
+            id: id.into(),
+            worker: "ops".into(),
+            intent: intent.into(),
+            executor: executor.into(),
+            payload: serde_json::json!({}),
+            rationale: String::new(),
+            run_id: String::new(),
+            task_id: String::new(),
+            state: "pending".into(),
+            filed_at: "2026-07-25T00:00:00Z".into(),
+            decided_by: None,
+            decided_at: None,
+            decision_note: None,
+            executed_at: None,
+            result: None,
+            error: None,
+        };
+        crate::action::gate::save(&pending("g-identity", "identity", "identity")).unwrap();
+        crate::action::gate::save(&pending("g-email", "email-send", "email")).unwrap();
+
+        let ctx = RunContext::clean();
+        let call = parse("/approvals approve g-identity").unwrap();
+        let out = rt.block_on(run("ops", &call, "ops", &ctx, "trusted", "discord:jane"));
+        assert!(out.contains("Not permitted"), "{out}");
+        assert!(out.contains("deployment-wide"), "{out}");
+
+        // This narrows one executor, not the whole desk: a trusted
+        // participant still reaches every other gate in their room.
+        let call = parse("/approvals approve g-email").unwrap();
+        let out = rt.block_on(run("ops", &call, "ops", &ctx, "trusted", "discord:jane"));
+        assert!(!out.contains("Not permitted"), "{out}");
     }
 
     #[test]

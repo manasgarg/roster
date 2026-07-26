@@ -204,7 +204,7 @@ pub fn list() -> Vec<RunSummary> {
         .iter()
         .filter_map(|task| task.run_id.as_ref().map(|id| (id.clone(), task.clone())))
         .collect();
-    let journal_workers = crate::worker::journal::run_workers();
+    let journal_workers = crate::mind::journal::run_workers();
     let base = paths::runs_dir();
     // Two layouts coexist: runs/<worker>/<run-id> (current) and runs/<run-id>
     // (pre-migration history). A top-level entry that is itself a run dir is
@@ -533,7 +533,7 @@ mod tests {
         start("2026-07-19-10-00-00-aaaa", "dobby", "task", None).unwrap();
         assert_eq!(
             paths::run_dir("2026-07-19-10-00-00-aaaa"),
-            paths::worker_runs_dir("dobby").join("2026-07-19-10-00-00-aaaa")
+            paths::channel_runs_dir("dobby").join("2026-07-19-10-00-00-aaaa")
         );
         assert_eq!(load("2026-07-19-10-00-00-aaaa").unwrap().worker, "dobby");
 

@@ -70,7 +70,7 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
         // due(); what comes back is eligibility, owner standing first. While
         // holding, skip claiming only — in-flight boxes still join below.
         let mut idle = true;
-        'workers: for due in tms::due(&config.heartbeats) {
+        'workers: for due in tms::due(&config.workers) {
             if !creds_ok {
                 break;
             }
@@ -103,12 +103,20 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                 idle = false;
                 in_flight.insert(task.id.clone());
                 let memory_context = task_memory_context(&task);
-                let _ = crate::worker::memory::save_run_context(&run_id, &memory_context);
+                // The run directory must exist before the context is written,
+                // or `run_dir()` resolves the flat fallback and the record
+                // lands where nothing later reads it. Every subsequent load
+                // then fails closed to `assume_interaction()` — which sounds
+                // safe and is not: that context carries no participant
+                // identifiers, so the push-time participant scan degrades to
+                // mention syntax and stops seeing names at all.
+                let _ = crate::run::runlog::start(&run_id, &task.worker, "task", Some(&task.id));
+                let _ = crate::mind::memory::save_run_context(&run_id, &memory_context);
                 eprintln!(
                     "dispatch {} [{}] run {run_id} — {}",
                     task.id,
                     task.worker,
-                    first_line(&task.prompt)
+                    crate::util::first_line(&task.prompt)
                 );
                 // Routing, not provenance: the origin channel reaches the
                 // box through the briefing while the run context carries no
@@ -119,14 +127,14 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                         .provider
                         .clone()
                         .zip(task.tags.channel.clone())
-                        .map(|(provider, channel)| crate::worker::context::ReplyTo {
+                        .map(|(provider, channel)| crate::mind::context::ReplyTo {
                             provider,
                             channel,
                         })
                 } else {
                     None
                 };
-                let context_task = crate::worker::context::TaskInput {
+                let context_task = crate::mind::context::TaskInput {
                     task_id: Some(task.id.clone()),
                     origin: task.created_by.clone(),
                     text: task.prompt.clone(),
@@ -206,12 +214,12 @@ fn reclaim(
     }
 }
 
-fn task_memory_context(task: &tms::Task) -> crate::worker::memory::RunContext {
+fn task_memory_context(task: &tms::Task) -> crate::mind::memory::RunContext {
     let d = task
         .context
         .get("discord")
         .unwrap_or(&serde_json::Value::Null);
-    crate::worker::memory::RunContext {
+    crate::mind::memory::RunContext {
         provider: if d.is_null() {
             String::new()
         } else {
@@ -244,6 +252,17 @@ fn task_memory_context(task: &tms::Task) -> crate::worker::memory::RunContext {
             .to_string(),
         is_dm: d.get("is_dm").and_then(|v| v.as_bool()).unwrap_or(false),
         inbound: task.context.get("inbound").is_some(),
+        // Declared here, at the run's birth, from the conversation *payload*
+        // — not from whether a channel is attached. A `file_task` bridge task
+        // carries routing tags for a room while holding none of its content,
+        // and that is exactly the shape that stays clean-room eligible.
+        // `inbound` is set by relays and by a gate continuation whose filing
+        // run was exposed — either way it means someone's words are in this
+        // run's prompt.
+        exposure: match d.is_null() && task.context.get("inbound").is_none() {
+            true => crate::mind::memory::Exposure::Clean,
+            false => crate::mind::memory::Exposure::Conversation,
+        },
     }
 }
 
@@ -318,7 +337,7 @@ fn finalize(task: tms::Task, outcome: Result<boxed::Outcome, String>) {
             let (worker, task_id) = (task.worker.clone(), task.id.clone());
             let text = format!("⚠️ I couldn't finish task `{task_id}` — {reason}");
             tokio::spawn(async move {
-                crate::action::deliver_notice(&provider, &channel, &worker, &text).await;
+                crate::action::deliver_notice(&provider, &channel, None, &worker, &text).await;
             });
         }
     }
@@ -338,15 +357,4 @@ fn reply_route(task: &tms::Task) -> Option<(String, String)> {
     }
     let channel = task.context.get("discord")?.get("channel_id")?.as_str()?;
     Some(("discord".into(), channel.to_string()))
-}
-
-fn first_line(s: &str) -> String {
-    let line = s.lines().next().unwrap_or("");
-    // Truncate by character, not byte: a multibyte char straddling byte 60
-    // would panic here, and this runs after claim — a poison-pill crash loop.
-    if line.chars().count() > 60 {
-        format!("{}…", line.chars().take(60).collect::<String>())
-    } else {
-        line.to_string()
-    }
 }

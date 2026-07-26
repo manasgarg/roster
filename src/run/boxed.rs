@@ -1,4 +1,4 @@
-//! `roster worker run` — run one pi session in the locked-down container. Port of the
+//! `roster channel run` — run one pi session in the locked-down container. Port of the
 //! TS box runner + lockdown. The box gets: the repo read-only, a writable
 //! workspace/session/HOME, a SENTINEL credential (never the real key), an
 //! un-spoofable identity token as proxy creds, and a NAT-disabled network whose
@@ -62,23 +62,24 @@ pub async fn run_once(worker: &str, ceiling_min: f64, prompt: String) -> Result<
     if prompt.trim().is_empty() {
         return Err("worker run needs a prompt".into());
     }
-    crate::worker::require_worker(worker)?;
+    crate::mind::require_worker(worker)?;
     let worker = worker.to_string();
 
     let run_id = new_run_id();
-    let run_context = crate::worker::memory::RunContext::default();
+    // `roster run`: an operator's direct invocation carries no conversation.
+    let run_context = crate::mind::memory::RunContext::clean();
     crate::run::runlog::start(&run_id, &worker, "box", None)?;
-    if let Err(error) = crate::worker::memory::save_run_context(&run_id, &run_context) {
+    if let Err(error) = crate::mind::memory::save_run_context(&run_id, &run_context) {
         crate::run::runlog::fail(&run_id, Some(&error));
         return Err(error.into());
     }
-    let request = crate::worker::context::ContextRequest {
+    let request = crate::mind::context::ContextRequest {
         run_id: run_id.clone(),
-        phase: crate::worker::context::ContextPhase::Start,
-        surface: crate::worker::context::RunSurface::DirectBox,
+        phase: crate::mind::context::ContextPhase::Start,
+        surface: crate::mind::context::RunSurface::DirectBox,
         worker: worker.clone(),
         run_context: run_context.clone(),
-        task: Some(crate::worker::context::TaskInput {
+        task: Some(crate::mind::context::TaskInput {
             task_id: None,
             origin: "direct".into(),
             text: prompt,
@@ -88,7 +89,7 @@ pub async fn run_once(worker: &str, ceiling_min: f64, prompt: String) -> Result<
         message: None,
         history: Vec::new(),
     };
-    let compiled = match crate::worker::context::compile_and_trace(&request) {
+    let compiled = match crate::mind::context::compile_and_trace(&request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(&run_id, Some(&error.to_string()));
@@ -150,7 +151,7 @@ enum Engine {
 pub struct SessionMessage {
     pub text: String,
     pub author_label: String,
-    pub context: crate::worker::memory::RunContext,
+    pub context: crate::mind::memory::RunContext,
     pub history: Vec<serde_json::Value>,
 }
 
@@ -162,7 +163,7 @@ pub struct RunSpec<'a> {
     /// Empty for runs with no queued task behind them.
     pub task_id: &'a str,
     pub ceiling_min: f64,
-    pub run_context: &'a crate::worker::memory::RunContext,
+    pub run_context: &'a crate::mind::memory::RunContext,
 }
 
 /// Run one box session for a queued task (the supervisor's entry point). Same
@@ -170,20 +171,20 @@ pub struct RunSpec<'a> {
 /// the task id into the box so proposed actions carry their provenance.
 pub async fn dispatch(
     spec: RunSpec<'_>,
-    task: crate::worker::context::TaskInput,
+    task: crate::mind::context::TaskInput,
 ) -> Result<Outcome, BErr> {
     crate::run::runlog::start(spec.run_id, spec.worker, "task", Some(spec.task_id))?;
-    let request = crate::worker::context::ContextRequest {
+    let request = crate::mind::context::ContextRequest {
         run_id: spec.run_id.to_string(),
-        phase: crate::worker::context::ContextPhase::Start,
-        surface: crate::worker::context::RunSurface::QueuedTask,
+        phase: crate::mind::context::ContextPhase::Start,
+        surface: crate::mind::context::RunSurface::QueuedTask,
         worker: spec.worker.to_string(),
         run_context: spec.run_context.clone(),
         task: Some(task),
         message: None,
         history: Vec::new(),
     };
-    let compiled = match crate::worker::context::compile_and_trace(&request) {
+    let compiled = match crate::mind::context::compile_and_trace(&request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(spec.run_id, Some(&error.to_string()));
@@ -283,7 +284,7 @@ pub fn new_run_id() -> String {
 }
 
 async fn run_box(
-    compiled: &crate::worker::context::CompiledContext,
+    compiled: &crate::mind::context::CompiledContext,
     spec: &RunSpec<'_>,
 ) -> Result<(String, PathBuf, &'static str, Option<i32>), BErr> {
     let (worker, run_id, task_id, ceiling_min) =
@@ -382,8 +383,8 @@ async fn run_box(
 pub async fn run_session(
     worker: &str,
     run_id: &str,
-    surface: crate::worker::context::RunSurface,
-    start_context: crate::worker::memory::RunContext,
+    surface: crate::mind::context::RunSurface,
+    start_context: crate::mind::memory::RunContext,
     mut rx: tokio::sync::mpsc::Receiver<SessionMessage>,
     idle_secs: u64,
     reply_tx: Option<tokio::sync::mpsc::Sender<String>>,
@@ -391,13 +392,13 @@ pub async fn run_session(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
     crate::run::runlog::start(run_id, worker, "session", None)?;
-    if let Err(error) = crate::worker::memory::save_run_context(run_id, &start_context) {
+    if let Err(error) = crate::mind::memory::save_run_context(run_id, &start_context) {
         crate::run::runlog::fail(run_id, Some(&error));
         return Err(error.into());
     }
-    let start_request = crate::worker::context::ContextRequest {
+    let start_request = crate::mind::context::ContextRequest {
         run_id: run_id.to_string(),
-        phase: crate::worker::context::ContextPhase::Start,
+        phase: crate::mind::context::ContextPhase::Start,
         surface: surface.clone(),
         worker: worker.to_string(),
         run_context: start_context.clone(),
@@ -405,7 +406,7 @@ pub async fn run_session(
         message: None,
         history: Vec::new(),
     };
-    let start = match crate::worker::context::compile_and_trace(&start_request) {
+    let start = match crate::mind::context::compile_and_trace(&start_request) {
         Ok(compiled) => compiled,
         Err(error) => {
             crate::run::runlog::fail(run_id, Some(&error.to_string()));
@@ -471,7 +472,7 @@ pub async fn run_session(
     // On the terminal surface stdout/stderr ARE the conversation — lifecycle
     // lines would land after the "you> " prompt, so talk announces the
     // session itself and this stays quiet.
-    let announce = !matches!(surface, crate::worker::context::RunSurface::TermSession);
+    let announce = !matches!(surface, crate::mind::context::RunSurface::TermSession);
     if announce {
         eprintln!("session {run_id} [{worker}] started");
     }
@@ -487,8 +488,8 @@ pub async fn run_session(
     // whose text never left the box (below) instead of dropping it silently.
     let chat_surface = matches!(
         surface,
-        crate::worker::context::RunSurface::DiscordSession
-            | crate::worker::context::RunSurface::SlackSession
+        crate::mind::context::RunSurface::DiscordSession
+            | crate::mind::context::RunSurface::SlackSession
     );
     let mut dropped_chars = 0usize;
     let mut turn_sent = false;
@@ -503,20 +504,20 @@ pub async fn run_session(
         // rapid messages become distinct turns (in order) rather than coalescing.
         if !busy {
             if let Some(msg) = pending.pop_front() {
-                if let Err(error) = crate::worker::memory::save_run_context(run_id, &msg.context) {
+                if let Err(error) = crate::mind::memory::save_run_context(run_id, &msg.context) {
                     eprintln!(
                         "session {run_id}: context save failed; message not delivered: {error}"
                     );
                     continue;
                 }
-                let request = crate::worker::context::ContextRequest {
+                let request = crate::mind::context::ContextRequest {
                     run_id: run_id.to_string(),
-                    phase: crate::worker::context::ContextPhase::Turn,
+                    phase: crate::mind::context::ContextPhase::Turn,
                     surface: surface.clone(),
                     worker: worker.to_string(),
                     run_context: msg.context.clone(),
                     task: None,
-                    message: Some(crate::worker::context::MessageInput {
+                    message: Some(crate::mind::context::MessageInput {
                         provider: msg.context.provider.clone(),
                         message_id: msg.context.message_id.clone(),
                         author_label: msg.author_label,
@@ -528,7 +529,7 @@ pub async fn run_session(
                     // everything since.
                     history: if first_turn { msg.history } else { Vec::new() },
                 };
-                let compiled = match crate::worker::context::compile_and_trace(&request) {
+                let compiled = match crate::mind::context::compile_and_trace(&request) {
                     Ok(compiled) => compiled,
                     Err(error) => {
                         eprintln!("session {run_id}: context compilation failed; message not delivered: {error}");
@@ -720,19 +721,25 @@ struct Provisioned {
     session_dir: PathBuf,
     run_dir: PathBuf,
     engine: Engine,
-    storage: crate::worker::knowledge::RunStorage,
+    storage: crate::mind::knowledge::RunStorage,
 }
 
 async fn provision_box(
     worker: &str,
     run_id: &str,
     task_id: &str,
-    run_context: &crate::worker::memory::RunContext,
+    run_context: &crate::mind::memory::RunContext,
     ceiling_min: Option<f64>,
 ) -> Result<Provisioned, BErr> {
     let config = crate::config::snapshot().map_err(|e| format!("config invalid:\n{e}"))?;
     ensure_lockdown(&config.box_policy).await?;
     ensure_image(&config.box_image).await?;
+
+    // Did conversation content enter this run? Evaluated ONCE here and shared
+    // by every consumer that must agree about it: the channel mounts below,
+    // memory recall in the context compiler, and gated-repo write eligibility
+    // in worker/knowledge.rs. Re-deriving it per consumer is how they drift.
+    let exposed = run_context.carries_interaction();
 
     let home = home_dir();
     let host_ca = crate::paths::ca_dir().join("ca.crt");
@@ -760,11 +767,11 @@ async fn provision_box(
     let session = pihome.join("session");
     std::fs::create_dir_all(&workspace)?;
     std::fs::create_dir_all(&session)?;
-    let store = crate::worker::store::provision(worker)?;
-    let storage = crate::worker::knowledge::provision(worker, run_id, run_context)?;
+    let store = crate::mind::store::provision(worker)?;
+    let storage = crate::mind::knowledge::provision(worker, run_id, run_context)?;
     // Skills are advisory — a provisioning failure degrades the run (no
     // skills mount), never kills it.
-    let skills = match crate::worker::skills::provision(worker, run_id) {
+    let skills = match crate::mind::skills::provision(worker, run_id) {
         Ok(checkout) => Some(checkout),
         Err(error) => {
             eprintln!("run {run_id}: skills provisioning failed — {error}");
@@ -862,13 +869,13 @@ async fn provision_box(
             format!(
                 "{}:{}",
                 skills.path.display(),
-                crate::worker::skills::SKILLS_MOUNT
+                crate::mind::skills::SKILLS_MOUNT
             ),
             "-v".into(),
             format!(
                 "{}:{}:ro",
                 skills.bare.display(),
-                crate::worker::skills::SKILLS_ORIGIN_MOUNT
+                crate::mind::skills::SKILLS_ORIGIN_MOUNT
             ),
         ]);
     }
@@ -914,18 +921,24 @@ async fn provision_box(
     args.extend([
         "-v".into(),
         format!("{}:{SELF_MOUNT}:ro", self_view.display()),
-        "-v".into(),
-        format!(
-            "{}:{SELF_MOUNT}/config:ro",
-            crate::paths::worker_dir(short).display()
-        ),
     ]);
+    // The channel's own config, when it has one. Bound only if it exists:
+    // docker creates a missing bind source as a root-owned directory, and the
+    // source here lives inside the hand-edited config root. A channel with no
+    // spec runs on deployment policy and sees the composed empty dir.
+    let spec_dir = crate::paths::channel_config_dir(short);
+    if spec_dir.is_dir() {
+        args.extend([
+            "-v".into(),
+            format!("{}:{SELF_MOUNT}/config:ro", spec_dir.display()),
+        ]);
+    }
     // The worker's complete run history, raw and read-only: transcripts,
     // compiled prompts, outcomes — every channel it served. A worker is
     // scoped to channels that can be trusted, so its own record is its to
     // read. The current run's dir sits inside this bind too: the underlying
     // files show through live; nested mountpoints appear as empty dirs.
-    let runs = crate::paths::worker_runs_dir(short);
+    let runs = crate::paths::channel_runs_dir(short);
     std::fs::create_dir_all(&runs)?;
     args.extend([
         "-v".into(),
@@ -934,7 +947,7 @@ async fn provision_box(
     // The journal file sits in the worker's data dir alongside things the box
     // must NOT see (queue, gates, memory.jsonl) — bind the one file, never
     // its parent. Append-only, so a file bind stays live (no rename-replace).
-    let journal = crate::paths::worker_journal_file(short);
+    let journal = crate::paths::channel_journal_file(short);
     if journal.is_file() {
         args.extend([
             "-v".into(),
@@ -963,42 +976,81 @@ async fn provision_box(
     }
     // The active channel — the ONLY per-channel mounts, and the only thing
     // that varies between two runs of one worker beyond task input. Other
-    // channels' histories never mount. The channel STORE is the (worker ×
-    // channel) durable space, rw exactly where channel material mounts —
-    // conversation material follows the conversation, so a run without the
-    // channel (a clean task) gets neither.
-    if let Some(channel) = run_context.channel_id.as_deref() {
-        let channel_dir = crate::paths::channel_dir(channel);
-        if channel_dir.is_dir() {
-            // The store mounts INSIDE this read-only mount, and docker cannot
-            // create a mountpoint through a ro bind — it must pre-exist in
-            // the record dir on the host.
-            std::fs::create_dir_all(channel_dir.join("store"))?;
+    // channels' histories never mount.
+    //
+    // Gated on `exposed`, the SAME predicate that decides clean-room
+    // eligibility in worker/knowledge.rs — not on whether a channel id is
+    // present. The two agree today only because clean runs happen to have no
+    // channel id; once the channel is the mind they would diverge, and the
+    // divergence has a direction: a clean run would get a writable gated
+    // clone AND the room's history mounted, which is strictly worse than
+    // either alone. One evaluation, three consumers.
+    if exposed {
+        if let Some(channel) = run_context.channel_id.as_deref() {
+            let record = crate::paths::channel_dir(channel);
+            // Composed per run, never bound wholesale. `data/channels/<slug>/`
+            // is the channel's ENTIRE footprint now — gates, tasks, the
+            // canonical knowledge and skills repos, every store snapshot — so
+            // one bind of the parent would hand the box its own pending gate
+            // files and the bare repos behind the curated `mnt/.origins` view.
+            // Only the conversation record belongs in here.
+            let view = run_dir.join("channel");
+            std::fs::create_dir_all(&view)?;
             args.extend([
                 "-v".into(),
-                format!("{}:{CHANNEL_MOUNT}:ro", channel_dir.display()),
+                format!("{}:{CHANNEL_MOUNT}:ro", view.display()),
             ]);
+            for piece in ["messages.jsonl", "purpose.md", "meta.json"] {
+                if record.join(piece).is_file() {
+                    // Docker cannot create a mountpoint through a read-only
+                    // bind, so each one pre-exists in the composed view.
+                    std::fs::write(view.join(piece), b"")?;
+                    args.extend([
+                        "-v".into(),
+                        format!(
+                            "{}:{CHANNEL_MOUNT}/{piece}:ro",
+                            record.join(piece).display()
+                        ),
+                    ]);
+                }
+            }
+            if record.join("files").is_dir() {
+                std::fs::create_dir_all(view.join("files"))?;
+                args.extend([
+                    "-v".into(),
+                    format!(
+                        "{}:{CHANNEL_MOUNT}/files:ro",
+                        record.join("files").display()
+                    ),
+                ]);
+            }
         }
-        let store = crate::paths::worker_channel_store_dir(short, channel);
-        std::fs::create_dir_all(&store)?;
+    }
+    // Memory lives inside the store, which every run mounts read-write, so
+    // access is decided here by a nested bind — it lands after the store bind
+    // (docker mounts by depth), and the deeper mount wins inside a rw parent.
+    // The mountpoint is created host-side so docker does not mkdir it as root.
+    let memory = crate::paths::channel_store_dir(short).join("memory");
+    std::fs::create_dir_all(&memory)?;
+    if !exposed {
+        // A clean run holds a WRITABLE gated clone. If it could also read the
+        // room's account of its people, the clean-room boundary would be a
+        // formality — the two halves of the leak in one box. Same predicate,
+        // same reason as the channel record above: mask it with an empty dir.
+        let masked = run_dir.join("memory-empty");
+        std::fs::create_dir_all(&masked)?;
         args.extend([
             "-v".into(),
-            format!("{}:{CHANNEL_MOUNT}/store", store.display()),
+            format!("{}:{STORE_MOUNT}/memory:ro", masked.display()),
         ]);
-        // The room's memory (docs/plans/channel-scoped-memory.md): written
-        // only in the room's own interactive runs. A task the room filed
-        // gets it read-only — it may use what the room knows, and reports
-        // anything new back there, where a later turn can record it. The
-        // nested bind lands after the store bind (docker mounts by depth),
-        // so read-only wins inside a read-write parent.
-        let memory = store.join("memory");
-        std::fs::create_dir_all(&memory)?;
-        if !task_id.is_empty() {
-            args.extend([
-                "-v".into(),
-                format!("{}:{CHANNEL_MOUNT}/store/memory:ro", memory.display()),
-            ]);
-        }
+    } else if !task_id.is_empty() {
+        // A task the room filed may read what the room knows and report back
+        // there, where a later turn can record it — but a queued run must not
+        // rewrite the room's account of its people.
+        args.extend([
+            "-v".into(),
+            format!("{}:{STORE_MOUNT}/memory:ro", memory.display()),
+        ]);
     }
     // The worker's task partition as a live read view inside self/
     // (docs/work.md): the host rewrites it in place on every mutation;
@@ -1157,14 +1209,14 @@ async fn provision_box(
 fn finalize_storage(
     worker: &str,
     run_id: &str,
-    storage: &mut crate::worker::knowledge::RunStorage,
+    storage: &mut crate::mind::knowledge::RunStorage,
     _clean: bool,
 ) {
     for checkout in &storage.repos {
-        crate::worker::knowledge::backstop(checkout);
+        crate::mind::knowledge::backstop(checkout);
     }
-    let keep = crate::worker::storage::load(worker).store.snapshots;
-    match crate::worker::store::snapshot(worker, Some(run_id), keep) {
+    let keep = crate::mind::storage::load(worker).store.snapshots;
+    match crate::mind::store::snapshot(worker, Some(run_id), keep) {
         Ok(Some(o)) => eprintln!(
             "run {run_id}: store snapshot {} ({} change{})",
             o.dir.file_name().unwrap_or_default().to_string_lossy(),
@@ -1648,10 +1700,11 @@ fn box_extensions(repo: &Path) -> Vec<String> {
     paths
 }
 
-/// Owner-controlled worker identity path. Prompt assembly lives in the context
-/// compiler; this helper remains for the identity admin surfaces.
-pub fn identity_path(worker: &str) -> PathBuf {
-    crate::paths::worker_dir(worker).join("identity.md")
+/// The deployment's identity — one file, read by every channel. Prompt
+/// assembly lives in the context compiler; this helper remains for the
+/// identity admin surfaces, which must write the file the compiler reads.
+pub fn identity_path() -> PathBuf {
+    crate::paths::identity_file()
 }
 
 fn home_dir() -> PathBuf {

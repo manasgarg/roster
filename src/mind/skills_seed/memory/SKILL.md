@@ -5,30 +5,29 @@ description: How to read, write, and maintain a conversation's memory — the du
 
 # Memory
 
-Memory belongs to a conversation, not to you. Each conversation you
-serve has its own memory in that conversation's durable space:
-`channel/store/memory/memory.jsonl` — one JSON record per line. A
-bounded window of it (pinned notes first, then newest) is compiled
-into your runs there automatically; when the window isn't enough,
-read the file.
+Memory belongs to this conversation. It lives in this room's durable
+directory, at `store/memory/memory.jsonl` — one JSON record per line.
+A bounded window of it (pinned notes first, then newest) is compiled
+into your runs here automatically; when the window isn't enough, read
+the file.
 
 Access follows the kind of run you're in:
 
 - **In a conversation**: read-write. This is the only place memory is
   ever written.
-- **In a task filed from a conversation**: mounted read-only. Use it;
-  don't try to write it. If the task teaches you something worth
-  keeping, put it in your report to the room — you can record it next
-  time you're there.
-- **In a run with no origin conversation** (a heartbeat, a self-filed
-  task): there is no memory. That's by design, not an error.
+- **In a task this room filed**: mounted read-only. Use it; don't try
+  to write it. If the task teaches you something worth keeping, put
+  it in your report to the room — you can record it next time you're
+  there.
+- **In a run that serves no conversation** (a recurring task, one
+  filed from the host): the directory is empty. That's the boundary
+  doing its job, not a fault — those runs get writable repo
+  checkouts, so they are kept away from what you know about people.
 
 Memory holds the conversation: its people, their preferences, what
 was decided. What you learn about *how to work* — tools, formats,
 workflows, nothing about people — doesn't belong here; it goes in
-your notes (`store/prompt.md`) or your skills, which travel
-everywhere. Memory does not travel: a room's memory stays with the
-room.
+your notes (`store/prompt.md`) or your skills.
 
 ## When to write a note
 
@@ -73,11 +72,11 @@ hold the lock: `roster-lock memory -- <command>`.
 
 ## The boundary
 
-You physically cannot read one room's memory from another — that
+You physically cannot read another room's memory from here — that
 boundary is the platform's, not yours to manage. Your remaining
-judgment is at the edges: nothing about people goes into your global
-store, your skills, repo files, or task prompts. The host scans the
-last two and refuses them; the first two are on you.
+judgment is at the way out: nothing about people goes into repo
+files or task prompts. The host scans both and refuses them, but
+treat that as a backstop rather than the rule.
 
 ## Tidying
 

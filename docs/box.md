@@ -24,7 +24,7 @@ instead of hanging.
 
 **One door.** `HTTP_PROXY`/`HTTPS_PROXY` (and friends) point at the gateway,
 carrying the run's single-use identity token as the proxy credential — how
-every request gets attributed, un-spoofably, to this worker and run
+every request gets attributed, un-spoofably, to this channel and run
 (see [gateway.md](gateway.md)).
 
 **Fail closed.** If the locked network can't be ensured, the gateway isn't
@@ -59,26 +59,33 @@ read-only, worker-written mounts read-write.
 
 ```
 $HOME                      rw   fresh every run: workspace/, session/, dotfiles
-├── store/                 rw   the worker's durable dir — survives runs,
+├── store/                 rw   this channel's durable dir — survives runs,
 │                               worker-managed layout, host-snapshotted
+│   └── memory/            rw   the room's memory of its people — read-only in
+│                               the tasks it files, empty in runs serving no
+│                               conversation (see memory.md)
+├── skills/                rw   a clone of this channel's skills repo on a
+│                               run-named branch; edits land via skill_push
 ├── mnt/<connection>/           granted host-dir / host-repo connections
 │                               (ro or rw per grant; gated repos appear as
-│                               per-run clones — see repos.md)
-├── self/                  ro   the worker's own footprint: config/, identity,
-│                               schedule.json, journal/, and runs/ — its complete
-│                               raw run history — edits via actions only
-└── channel/               ro   the active channel's history and files, when
-                                the run serves one
+│                               per-run clones, their canonical repo read-only
+│                               at mnt/.origins/<connection> — see repos.md)
+├── self/                  ro   this channel's own footprint: config/ (its
+│                               narrowing spec, when it has one),
+│                               schedule.json, journal/, and runs/ — its
+│                               complete raw run history — edits via actions only
+└── channel/               ro   the conversation record — messages.jsonl,
+                                purpose.md, meta.json, files/ — in runs that
+                                serve one
 ```
 
 Plus the CA certificates (read-only) and nothing else of the deployment:
-not the vault, not org.toml, not the audit logs, not any other worker's
-footprint, not any other channel's live history. (`self/runs/` transcripts
-do span every channel this worker has served — a worker is scoped to
-channels that can be trusted, so its own record is its to read.) `$HOME` itself is ephemeral
-**by design** — a run cannot plant a `.bashrc` or `.gitconfig` for a
-future run to execute; only `store/` persists, and nothing in it
-auto-executes.
+not the vault, not org.toml, not the audit logs, not any other channel's
+store, memory, skills, history or run records. `self/runs/` holds this
+channel's runs and no other's — one room's transcripts are that room's to
+read. `$HOME` itself is ephemeral **by design** — a run cannot plant a
+`.bashrc` or `.gitconfig` for a future run to execute; only `store/`
+persists, and nothing in it auto-executes.
 
 `/tmp` is a private 2 GiB tmpfs that vanishes with the container —
 downloads and scratch work go there and are never mistaken for durable
@@ -122,17 +129,23 @@ development, `[engine] dir` in `org.toml` mounts a checkout read-only and its
 `node_modules/.bin` takes precedence. Running the research-workflow TypeScript
 compiler in watch mode therefore updates `rwf` without rebuilding the image.
 
-The extensions are the worker's hands, in two files under `box/extensions/`:
+The extensions are the worker's hands, in three files under
+`box/extensions/`:
 
 - **`web.ts`** — governed retrieval: `web_search` (keyless DuckDuckGo
   search) and `fetch_pages` (fetch and extract readable markdown). Plain
   HTTP through the proxy; every request judged and logged.
 - **`actions.ts`** — proposals, not powers: `message_user`, `discord_send`,
-  `slack_send`, `send_email`, `propose_purpose_edit`, `file_task`,
-  `set_tasks`, `file_update`, `repo_push`, and `check_gates`. Each submits
-  a typed envelope to the gateway's action host and obeys the verdict that
-  comes back — the tools shape behavior; they never enforce safety
-  (see [actions-and-trust.md](actions-and-trust.md)).
+  `slack_send`, `term_send`, `send_email`, `file_task`, `set_tasks`,
+  `file_update`, `skill_push`, and `check_gates`, plus `repo_push` where
+  the run holds a writable gated checkout and `task_complete`/`task_fail`
+  where it is serving a task. Each submits a typed envelope to the
+  gateway's action host and obeys the verdict that comes back — the tools
+  shape behavior; they never enforce safety (see
+  [actions-and-trust.md](actions-and-trust.md)).
+- **`skills.ts`** — points pi at the skills checkout at `$HOME/skills`, so
+  each guide's name and description ride the prompt and its body loads on
+  demand.
 
 Dropping a new `.ts` file into `box/extensions/` ships a new capability;
 governance for whatever it does comes free, because the gateway is still

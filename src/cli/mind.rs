@@ -1,5 +1,6 @@
-//! `roster worker ls|show|trust` — the fleet, one worker, and its earned
-//! trust. Computed from specs, ledgers, and records — never model-written.
+//! `roster channel show|actions|restore` — one room's whole picture and its
+//! earned trust. Computed from specs, ledgers, and records — never
+//! model-written.
 
 use crate::action;
 use crate::action::gate;
@@ -13,7 +14,7 @@ use crate::work::tms;
 use std::collections::BTreeMap;
 
 fn knowledge_head(worker: &str) -> Option<String> {
-    let repo = crate::worker::knowledge::repo_path(worker).ok()?;
+    let repo = crate::mind::knowledge::repo_path(worker).ok()?;
     let out = std::process::Command::new("git")
         .arg(format!("--git-dir={}", repo.display()))
         .args(["rev-parse", "--short", "HEAD"])
@@ -33,67 +34,16 @@ fn queue_counts(worker: &str) -> BTreeMap<String, usize> {
     by_state
 }
 
-pub fn ls(json: bool) -> Result<(), BErr> {
-    let names = crate::worker::names();
-    if json {
-        let rows: Vec<serde_json::Value> = names
-            .iter()
-            .map(|name| {
-                serde_json::json!({
-                    "name": name,
-                    "queue": queue_counts(name),
-                    "gates_pending": gate::for_worker(name).iter().filter(|g| g.state == "pending").count(),
-                    "knowledge_head": knowledge_head(name),
-                })
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-        return Ok(());
-    }
-    if names.is_empty() {
-        println!("no workers — scaffold one: roster worker add <name>");
-        return Ok(());
-    }
-    println!(
-        "{:<12}  {:<24}  {:<6}  KNOWLEDGE",
-        "WORKER", "QUEUE", "GATES"
-    );
-    for name in names {
-        let counts = queue_counts(&name);
-        let queue_line = if counts.is_empty() {
-            "-".to_string()
-        } else {
-            counts
-                .iter()
-                .map(|(state, n)| format!("{n} {state}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let gates = gate::for_worker(&name)
-            .iter()
-            .filter(|g| g.state == "pending")
-            .count();
-        println!(
-            "{:<12}  {:<24}  {:<6}  {}",
-            name,
-            queue_line,
-            gates,
-            knowledge_head(&name).unwrap_or_else(|| "-".into())
-        );
-    }
-    Ok(())
-}
-
 pub fn show(name: &str, json: bool) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
-    // If config doesn't parse, load_budget/load_action_policy/heartbeat all fall
+    crate::mind::require_worker(name)?;
+    // If config doesn't parse, load_budget/load_action_policy all fall
     // back to defaults — "no limits", "every 30m", "no grants" — which would
     // read as fact. Warn loudly and fail the command so an audit can't be misled.
     let bad_config = match crate::config::snapshot() {
         Ok(_) => false,
         Err(e) => {
             eprintln!(
-                "warning: configuration does not parse — the budget, heartbeat, and trust shown \
+                "warning: configuration does not parse — the budget and trust shown \
                  below are DEFAULTS, not your configured values:\n{e}\n"
             );
             true
@@ -115,23 +65,18 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
         .into_iter()
         .filter(|g| g.state == "pending")
         .collect();
-    let heartbeat = crate::config::snapshot()
-        .ok()
-        .and_then(|c| c.heartbeats.get(name).cloned())
-        .unwrap_or_else(|| "every 30m".into());
     let counts = queue_counts(name);
-    let knowledge = crate::worker::knowledge::repo_path(name).ok();
+    let knowledge = crate::mind::knowledge::repo_path(name).ok();
 
     if json {
         let out = serde_json::json!({
             "name": name,
-            "spec": paths::worker_dir(name).join("worker.toml").display().to_string(),
+            "spec": paths::channel_spec_file(name).display().to_string(),
             "queue": counts,
             "gates_pending": pending.iter().map(|g| serde_json::json!({"id": g.id, "intent": g.intent})).collect::<Vec<_>>(),
             "budget": balances.iter().map(|(l, used)| serde_json::json!({
                 "currency": l.currency, "window": l.window.label(), "used": used, "max": l.max, "scope": l.scope,
             })).collect::<Vec<_>>(),
-            "heartbeat": heartbeat,
             "knowledge": knowledge.as_ref().map(|p| p.display().to_string()),
             "knowledge_head": knowledge_head(name),
         });
@@ -139,15 +84,20 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
         return authoritative(bad_config);
     }
 
-    println!("worker    {name}");
+    println!("channel   {name}");
+    // A channel's spec is optional — most rooms run on deployment policy and
+    // have no file at all — so say which case this is rather than print a
+    // path that does not exist. The identity is the deployment's, one file
+    // for every room.
+    let spec = paths::channel_spec_file(name);
     println!(
         "spec      {}",
-        paths::worker_dir(name).join("worker.toml").display()
+        match spec.is_file() {
+            true => spec.display().to_string(),
+            false => format!("{} (none — deployment policy)", spec.display()),
+        }
     );
-    println!(
-        "identity  {}",
-        paths::worker_dir(name).join("identity.md").display()
-    );
+    println!("identity  {}", paths::identity_file().display());
     let queue_line = if counts.is_empty() {
         "empty".to_string()
     } else {
@@ -179,7 +129,6 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
             );
         }
     }
-    println!("heartbeat {heartbeat}");
     if let Some(repo) = knowledge {
         println!(
             "knowledge {}  @ {}",
@@ -187,7 +136,7 @@ pub fn show(name: &str, json: bool) -> Result<(), BErr> {
             knowledge_head(name).unwrap_or_else(|| "-".into())
         );
     }
-    println!("\ntrust: roster worker trust {name}   work: roster worker task ls {name}");
+    println!("\ntrust: roster channel actions {name}   work: roster channel task ls {name}");
     authoritative(bad_config)
 }
 
@@ -201,97 +150,10 @@ fn authoritative(bad_config: bool) -> Result<(), BErr> {
     Ok(())
 }
 
-/// Retire a worker: archive its spec and data, never delete. Refuses while
-/// live work or pending gates exist — finish, requeue, or cancel first. The
-/// archive keeps everything (identity, memory, knowledge, task history) so a
-/// removal is auditable and reversible by moving the directories back.
-pub fn rm(name: &str, yes: bool) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
-    let live: Vec<String> = tms::load(name)
-        .tasks
-        .iter()
-        .filter(|t| t.live())
-        .map(|t| format!("{} ({})", t.id, t.state))
-        .collect();
-    if !live.is_empty() {
-        return Err(format!(
-            "{name} still has live work: {} — let it finish or curate it first (roster worker task ls)",
-            live.join(", ")
-        )
-        .into());
-    }
-    let gates = gate::for_worker(name)
-        .iter()
-        .filter(|g| g.state == "pending")
-        .count();
-    if gates > 0 {
-        return Err(format!(
-            "{name} has {gates} gate(s) pending your approval — resolve them first: roster server approvals ls"
-        )
-        .into());
-    }
-
-    let stamp: String = crate::util::now_rfc3339()
-        .chars()
-        .take(19)
-        .map(|c| if c == ':' { '-' } else { c })
-        .collect();
-    let spec_trash = paths::config_root()
-        .join("trash")
-        .join(format!("{name}-{stamp}"));
-    let data_trash = paths::data_root()
-        .join("trash")
-        .join(format!("{name}-{stamp}"));
-
-    if !yes {
-        let interactive = unsafe { libc::isatty(libc::STDIN_FILENO) } == 1;
-        if !interactive {
-            return Err(format!(
-                "removing a worker needs confirmation — re-run with --yes: roster worker rm {name} --yes"
-            )
-            .into());
-        }
-        println!(
-            "this archives {name}'s spec, identity, memory, knowledge, and task history under:\n  {}\n  {}",
-            spec_trash.display(),
-            data_trash.display()
-        );
-        let answer = crate::credential::connect::ask("type the worker's name to confirm: ")?;
-        if answer.trim() != name {
-            return Err("confirmation did not match — nothing was removed".into());
-        }
-    }
-
-    // Same-root renames (config→config trash, data→data trash) so this never
-    // crosses a filesystem boundary.
-    std::fs::create_dir_all(spec_trash.parent().unwrap())?;
-    std::fs::rename(paths::worker_dir(name), &spec_trash)?;
-    let data_dir = paths::worker_data_dir(name);
-    if data_dir.exists() {
-        std::fs::create_dir_all(data_trash.parent().unwrap())?;
-        std::fs::rename(&data_dir, &data_trash)?;
-    }
-    println!("archived {name}:");
-    println!("  spec  → {}", spec_trash.display());
-    if data_dir.exists() || data_trash.exists() {
-        println!("  data  → {}", data_trash.display());
-    }
-    println!("restore: move the directories back; delete for good: remove the trash entries");
-    Ok(())
-}
-
-/// `roster worker restore <name> [--from <snapshot>] [--list]` — the whole
-/// payoff of the snapshot rotation. Restoring first snapshots the current
-/// state, so a restore is always undoable by another restore.
-pub fn restore(
-    name: &str,
-    from: Option<&str>,
-    channel: Option<&str>,
-    list: bool,
-) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
+pub fn restore(name: &str, from: Option<&str>, list: bool) -> Result<(), BErr> {
+    crate::mind::require_worker(name)?;
     if list {
-        let snaps = crate::worker::store::list_snapshots(name);
+        let snaps = crate::mind::store::list_snapshots(name);
         if snaps.is_empty() {
             println!("no snapshots yet — they appear after the first writable run");
             return Ok(());
@@ -301,11 +163,8 @@ pub fn restore(
         }
         return Ok(());
     }
-    let (src, undo) = crate::worker::store::restore(name, from, channel)?;
-    let dest = match channel {
-        Some(c) => crate::paths::worker_channel_store_dir(name, c),
-        None => crate::paths::worker_store_dir(name),
-    };
+    let (src, undo) = crate::mind::store::restore(name, from)?;
+    let dest = crate::paths::channel_store_dir(name);
     println!("restored {} from {}", dest.display(), src.display());
     match undo {
         Some(u) => println!(
@@ -323,7 +182,7 @@ pub fn restore(
 /// the owner's ladder rules, and the earned history behind them. Trust is never
 /// set here — it is earned through gate outcomes; grants live in the specs.
 pub fn trust(name: &str, json: bool) -> Result<(), BErr> {
-    crate::worker::require_worker(name)?;
+    crate::mind::require_worker(name)?;
     // A broken config makes load_action_policy() return an empty policy, so an
     // admin auditing what a worker may do would read "no grants" as fact. Warn
     // and fail rather than fabricate the answer.

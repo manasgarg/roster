@@ -180,7 +180,7 @@ export default function rosterActionTools(api: PiToolApi): void {
     description:
       "Replace your task partition — pending tasks and recurring templates — with a reshaped version. Read the current document " +
       "from $ROSTER_TASKS_FILE ($HOME/self/schedule.json) first and send its \"version\" back as base_version. Rules the host enforces: " +
-      "claimed/needs-review tasks must be echoed unchanged; system recurring entries (your heartbeat) are host-owned; task states are " +
+      "claimed/needs-review tasks must be echoed unchanged; task states are " +
       "host-attested (new entries are pending); dependencies must stay acyclic. On a version conflict the call fails with the current " +
       "version — re-read the file and retry.",
     promptSnippet: "set_tasks(base_version, tasks[, recurring]): reshape your task list (read $ROSTER_TASKS_FILE first)",
@@ -189,7 +189,7 @@ export default function rosterActionTools(api: PiToolApi): void {
       properties: {
         base_version: { type: "number", description: "The \"version\" field from the tasks file you just read." },
         tasks: { type: "array", description: "The complete replacement task list. Echo claimed/needs-review entries unchanged; omit an entry to cancel it; leave \"id\" empty on new entries.", items: { type: "object" } },
-        recurring: { type: "array", description: "The complete replacement recurring-template list (5-field cron schedules, host-local). Echo system entries unchanged.", items: { type: "object" } },
+        recurring: { type: "array", description: "The complete replacement recurring-template list (5-field cron schedules, host-local).", items: { type: "object" } },
       },
       required: ["base_version", "tasks"],
       additionalProperties: false,
@@ -205,15 +205,17 @@ export default function rosterActionTools(api: PiToolApi): void {
     name: "file_update",
     label: "file_update",
     description:
-      "Edit one of your own editable files (currently: config/worker.toml). Read the current file under $HOME/self/ first, " +
-      "compute its sha256, and send it as base_hash with the FULL new content — a stale hash means someone changed the file " +
-      "since you read it (re-read and retry). The host validates the whole config after the write and reverts an edit that " +
-      "breaks it. identity.md goes through the identity action (gated); the schedule goes through set_tasks.",
+      "Edit one of your own editable files (currently: config/channel.toml, this conversation's policy spec). Read the current " +
+      "file under $HOME/self/ first, compute its sha256, and send it as base_hash with the FULL new content — a stale hash " +
+      "means someone changed the file since you read it (re-read and retry; an absent file hashes as empty). The spec may only " +
+      "NARROW what your lead granted deployment-wide: deny grants, gate actions, lower trust — a widening edit is refused. The " +
+      "host validates the whole config after the write and reverts an edit that breaks it. identity.md goes through the " +
+      "identity action (gated); the schedule goes through set_tasks.",
     promptSnippet: "file_update(path, base_hash, content): check-and-set edit of an editable self/ file",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "The file as listed under $HOME/self/, e.g. \"config/worker.toml\"." },
+        path: { type: "string", description: "The file as listed under $HOME/self/, e.g. \"config/channel.toml\"." },
         base_hash: { type: "string", description: "sha256 (hex) of the exact bytes you read from $HOME/self/<path>." },
         content: { type: "string", description: "The complete replacement file content." },
       },

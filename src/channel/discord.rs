@@ -787,13 +787,15 @@ async fn handle_message(
     if surface_id.is_empty() {
         return;
     }
-    let channel_id = crate::channel::links::logical_of(surface_id);
-    let channel_id = channel_id.as_str();
     // Attachment rule: an out-of-scope surface doesn't exist for this
     // listener — not persisted, not answered, no attachments fetched.
     if out_of_scope(worker, credential, d["guild_id"].as_str(), surface_id) {
         return;
     }
+    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
+        return;
+    };
+    let channel_id = channel_id.as_str();
     let is_dm = d["guild_id"].as_str().is_none();
     if is_dm {
         if let Err(e) = set_channel_trust(surface_id, true) {
@@ -868,7 +870,7 @@ async fn handle_message(
         format!(" [reply via discord_send to channel id {surface_id}]")
     };
     let text = format!("{content}{hint}{routing}");
-    let context = crate::worker::memory::RunContext {
+    let context = crate::mind::memory::RunContext {
         provider: "discord".into(),
         channel_id: Some(channel_id.to_string()),
         surface_id: Some(surface_id.to_string()),
@@ -878,6 +880,8 @@ async fn handle_message(
         role: role.to_string(),
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
+        // a live Discord turn: conversation content is present.
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     eprintln!("discord: {author} ({role}) in {channel_id} → session");
     route_to_session(
@@ -922,21 +926,24 @@ const SESSION_IDLE_SECS: u64 = 90;
 /// reads closed, and the next message starts a fresh one).
 #[allow(clippy::too_many_arguments)]
 async fn route_to_session(
-    worker: &str,
+    // The listener's credential — the run keys on the channel, not on this.
+    _listener: &str,
     channel_id: &str,
     surface_id: &str,
     author_label: String,
     text: String,
-    context: crate::worker::memory::RunContext,
+    context: crate::mind::memory::RunContext,
     history: Vec<Value>,
     token: &str,
 ) {
     let start_context = context.clone();
-    // Key sessions by (worker, LOGICAL channel): two workers can share a
-    // channel, and a channel-only key would route one worker's traffic into
-    // the other's box. Linked same-provider surfaces land in one session.
-    // Typing indicators and failure notes go to the SURFACE the person is
-    // actually looking at.
+    // The run's identity is the CHANNEL, not the bot that carried the message
+    // here: one channel is one mind, so the session's store, memory, queue and
+    // subject are the room's. `worker` at this point names the listener's
+    // credential — useful for logging, never for keying a run.
+    let worker = channel_id;
+    // Linked same-provider surfaces land in one session. Typing indicators and
+    // failure notes go to the SURFACE the person is actually looking at.
     let key = session_key(worker, channel_id);
     let message = crate::run::boxed::SessionMessage {
         text,
@@ -975,7 +982,7 @@ async fn route_to_session(
         let failed = crate::run::boxed::run_session(
             &w,
             &run_id,
-            crate::worker::context::RunSurface::DiscordSession,
+            crate::mind::context::RunSurface::DiscordSession,
             start_context,
             rx,
             SESSION_IDLE_SECS,
@@ -1074,25 +1081,23 @@ fn command_defs() -> Value {
             { "type": 1, "name": "approve", "description": "Approve a gate", "options": [{ "type": 3, "name": "id", "description": "Gate id", "required": true }] },
             { "type": 1, "name": "deny", "description": "Deny a gate", "options": [{ "type": 3, "name": "id", "description": "Gate id", "required": true }] }
         ]},
-        { "name": "task", "description": "The worker's tasks", "options": [
+        { "name": "task", "description": "This room's tasks", "options": [
             { "type": 1, "name": "ls", "description": "List tasks" },
-            { "type": 1, "name": "add", "description": "File a task for this worker", "options": [{ "type": 3, "name": "prompt", "description": "The task prompt", "required": true }] },
+            { "type": 1, "name": "add", "description": "File a task for this room", "options": [{ "type": 3, "name": "prompt", "description": "The task prompt", "required": true }] },
             { "type": 1, "name": "show", "description": "One task: state, gates, prompt", "options": [{ "type": 3, "name": "id", "description": "Task id", "required": true }] },
             { "type": 1, "name": "requeue", "description": "Put a stuck task back to waiting", "options": [{ "type": 3, "name": "id", "description": "Task id", "required": true }] }
         ]},
-        { "name": "runs", "description": "The worker's session log", "options": [
+        { "name": "runs", "description": "This room's session log", "options": [
             { "type": 1, "name": "ls", "description": "Recent sessions" },
             { "type": 1, "name": "show", "description": "One session's record", "options": [{ "type": 3, "name": "run", "description": "Run id", "required": true }] }
         ]},
-        { "name": "worker", "description": "The worker itself", "options": [
-            { "type": 1, "name": "show", "description": "Queue and gates at a glance" },
-            { "type": 1, "name": "trust", "description": "Per-action trust and earned history" }
-        ]},
+        { "name": "status", "description": "This room at a glance: tasks and approvals" },
+        { "name": "actions", "description": "Per-action trust and earned history" },
         { "name": "channel", "description": "Channel settings", "options": [
             { "type": 1, "name": "show", "description": "This channel's settings" },
             { "type": 1, "name": "trust", "description": "Mark this channel's participants trusted" },
             { "type": 1, "name": "untrust", "description": "Mark this channel's participants untrusted" },
-            { "type": 1, "name": "mode", "description": "How the worker wakes here", "options": [
+            { "type": 1, "name": "mode", "description": "When to wake here", "options": [
                 { "type": 3, "name": "mode", "description": "all = every message, mention = only when @mentioned", "required": true,
                   "choices": [{ "name": "all", "value": "all" }, { "name": "mention", "value": "mention" }] }
             ]}
@@ -1251,7 +1256,7 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         .as_str()
         .or_else(|| d["user"]["id"].as_str())
         .unwrap_or("");
-    let memory_context = crate::worker::memory::RunContext {
+    let memory_context = crate::mind::memory::RunContext {
         provider: "discord".into(),
         channel_id: Some(crate::channel::links::logical_of(channel_id)).filter(|s| !s.is_empty()),
         surface_id: Some(channel_id.to_string()).filter(|s| !s.is_empty()),
@@ -1261,6 +1266,8 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         role: role.to_string(),
         is_dm: d["guild_id"].as_str().is_none(),
         inbound: false,
+        // a Discord message relayed into a task: conversation content is present.
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     let mut args = std::collections::HashMap::new();
     if let Some(opts) = data["options"][0]["options"].as_array() {
@@ -1314,7 +1321,7 @@ impl Default for ChannelSettings {
 }
 
 fn settings_path() -> PathBuf {
-    paths::channels_dir().join("settings.json")
+    paths::channel_settings_file()
 }
 
 fn load_settings() -> HashMap<String, ChannelSettings> {
@@ -1322,7 +1329,24 @@ fn load_settings() -> HashMap<String, ChannelSettings> {
         .ok()
         .and_then(|s| serde_json::from_str::<HashMap<String, ChannelSettings>>(&s).ok())
     {
-        return s;
+        // Entries written before a surface was adopted are keyed by its
+        // platform id; the channel answers to its slug now. Resolving on read
+        // keeps a designation attached to the room it was made about — a
+        // trusted DM that silently reverted to untrusted on rename would be a
+        // security decision undone by a rename.
+        let mut out: HashMap<String, ChannelSettings> = HashMap::new();
+        for (key, value) in s {
+            let slug = crate::channel::links::logical_of(&key);
+            // A real entry for the slug always wins over one inherited from a
+            // member surface.
+            match out.get(&slug) {
+                Some(_) if slug != key => continue,
+                _ => {
+                    out.insert(slug, value);
+                }
+            }
+        }
+        return out;
     }
     // Migrate a legacy trust.json (bool map), if present.
     std::fs::read_to_string(paths::channels_dir().join("trust.json"))
@@ -1593,8 +1617,18 @@ mod tests {
         format!("http://{addr}")
     }
 
+    // Held across awaits on purpose: the lock serializes whole tests, and each
+    // `#[tokio::test]` is its own current-thread runtime, so no task inside
+    // this one can contend for it.
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn reply_stops_the_typing_loop() {
+        // DISCORD_API_BASE is process-wide: without the lock this test and any
+        // other that points the client at a mock would trade base URLs and
+        // assert against each other's server.
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let typing_posts = Arc::new(AtomicUsize::new(0));
         let base = mock_discord(typing_posts.clone()).await;
         std::env::set_var("DISCORD_API_BASE", &base);

@@ -10,17 +10,24 @@ refuses to boot.
 The files:
 
 ```
-org.toml                    org-wide policy: grants, actions, trust, budgets,
-                            knowledge/context policy
-workers/<name>/worker.toml  one worker: channels, heartbeat, overlays
-workers/<name>/identity.md  who the worker is (prose, not config)
-connections/<name>.toml     one service capability (usually wizard-written)
-providers.toml              optional overlay on the built-in provider registry
+org.toml                      deployment-wide policy: grants, actions, trust,
+                              budgets, knowledge/context policy, [fleet]
+identity.md                   who this deployment is (prose, not config) —
+                              one file, speaking on every surface
+connections/<name>.toml       one service capability (usually wizard-written);
+                              `listen` here binds that platform's bot
+channels/<slug>/channel.toml  optional: one channel's narrowing overlay
+providers.toml                optional overlay on the built-in provider registry
 ```
 
+There is exactly one identity. A second persona is a second deployment under
+its own `ROSTER_ROOT`, sharing no config, vault, data or process with this
+one — not a second file here.
+
 One rule to know: `scope` is never hand-written. The loader tags everything
-in `org.toml` as org-wide and everything in a worker's file as that worker's,
-and rules, budgets, and trust all match subjects by ancestry.
+in `org.toml` as deployment-wide (`org`) and everything in a channel's spec
+as that channel's (`org/<slug>`), and rules, budgets, and trust all match
+subjects by ancestry.
 
 Config that grants nothing is safe by default: no grants means no egress,
 no actions means no proposals, no limits means no caps (the default-deny
@@ -34,6 +41,26 @@ judge is the security floor; budgets are an opt-in ceiling).
 |---|---|---|
 | `image` | `ghcr.io/manasgarg/roster-box:latest` | The box image workers run in. The server pulls it at start (re-pulled on every restart, so `:latest` stays current). Point it at a locally built tag (e.g. `roster-box`) to run your own build — a bare tag with no registry component is never pulled, only expected to exist. |
 | `dir` | unset | Dev override: mount this checkout read-only over the engine baked into the box image. Unset is the normal, production posture. |
+
+### `[fleet]` — deployment-wide settings
+
+| key | default | meaning |
+|---|---|---|
+| `autoprovision` | `false` | May a listener mint a channel for a room nobody configured, on its first message there? |
+
+Off by default, and the default is load-bearing: a bot sees every room it was
+invited to — including Discord *categories* that carry no conversation at all
+— and each channel is a whole mind with a store, a task partition and a
+snapshot rotation. With it off, only channels the operator named are served;
+a message from any other room is ignored, with one log line per room naming
+the command that would serve it. The authored counterpart is one command:
+
+```bash
+roster channel add ops 1451951375079
+```
+
+Opting in is cheap; opting out after fifty rooms have been minted is not.
+`roster channel ls` prints the current setting under the listing.
 
 ### `[[grant]]` — egress rules
 
@@ -55,7 +82,7 @@ inject  = { credential = "openai-codex" }
 | `verdict` | yes | `allow`, `deny`, or `tunnel` |
 | `inject` | no | `{ credential = "<vault name>", provider?, headers? }` — swap the box's sentinel for the real credential in transit |
 
-### `[[action]]` — what a worker may propose
+### `[[action]]` — what the worker may propose
 
 ```toml
 [[action]]
@@ -66,10 +93,10 @@ wake_on_resolve = true       # file a continuation task when the gate resolves
 ```
 
 Executors: `message-user`, `email`, `identity`, `purpose`,
-`discord`, `slack`, `task`, `term`, `knowledge`. An intent with no grant is
-refused, not gated. See [actions-and-trust.md](actions-and-trust.md).
-(Memory has no executor: the worker writes `store/memory/` directly —
-[memory.md](memory.md).)
+`discord`, `slack`, `task`, `term`, `knowledge`, `skills`, `self`. An intent
+with no grant is refused, not gated. See
+[actions-and-trust.md](actions-and-trust.md). (Memory has no executor: the
+worker writes the room's `store/memory/` directly — [memory.md](memory.md).)
 
 ### `[[trust]]` — the ladder
 
@@ -104,8 +131,10 @@ max      = 20.0
 ```
 
 Meters are CEL over `request`, `decision`, `subject`, `vars`. Limits at org
-scope cap the whole fleet; per-worker limits go in the worker's file. Details and
-enforcement semantics in [gateway.md](gateway.md).
+scope cap the whole deployment; a channel narrows itself with limits in its
+own spec, and every limit whose scope is an ancestor of the subject applies —
+the tightest one binds. Details and enforcement semantics in
+[gateway.md](gateway.md).
 
 ### `[[expose]]` — sentinel env vars
 
@@ -148,10 +177,11 @@ truncates rather than fails, since the full record stays readable at
 | `recall_max_notes` | 20 | active notes recalled per run (pinned first, then newest) |
 | `recall_char_budget` | 6000 | rendered block cap; oldest unpinned drop first |
 
-Recall is a bounded window into the worker's own
-`store/memory/memory.jsonl` ([memory.md](memory.md)) — the worker writes
-and curates the file; the host only reads it into each run's input.
-Worker overlays allowed, like `[context]`.
+Recall is a bounded window into the room's own
+`store/memory/memory.jsonl` ([memory.md](memory.md)) — the worker
+writes and curates the file in that room's interactive runs; the host only
+reads it into each run's input. A run that carries no conversation recalls
+nothing. Channel overlays allowed, like `[context]`.
 
 ### `[knowledge]`
 
@@ -167,33 +197,64 @@ Worker overlays allowed, like `[context]`.
 
 | key | default | meaning |
 |---|---|---|
-| `snapshots` | 14 | rotating store snapshots kept per worker (0 disables — the store is then unrecoverable after a bad run) |
+| `snapshots` | 14 | rotating store snapshots kept per channel (0 disables — the store is then unrecoverable after a bad run) |
 
-## workers/\<name\>/worker.toml
+## identity.md
+
+Owner-authored prose defining who this deployment is — one file, composed
+into every run in every channel, editable by admins. Worker-proposed edits
+always gate, with no promotion path
+([actions-and-trust.md](actions-and-trust.md)). There is no per-channel
+identity: a channel shapes what the worker *does* there (its purpose), never
+who it is.
+
+## channels/\<slug\>/channel.toml
+
+Optional, and only ever **narrowing**. A channel with no directory here runs
+on deployment policy, which is the normal case; `roster channel add`
+scaffolds an empty one.
 
 ```toml
-name = "dobby"                # must equal the folder name
+slug = "ops"                 # must equal the folder name
 
-[channels]
-discord = "discord"          # vault credential for its bot (also: slack = "…")
-
-heartbeat = "every 30m"      # the curation pulse; default 30m, "off" disables
-
-[[budget.limit]]             # per-worker cap (limits only; currencies,
-currency = "model_calls"     # vars, and meters are org-level)
+[[budget.limit]]             # this channel's own cap (limits only;
+currency = "model_calls"     # currencies, vars, and meters are org-level)
 window   = "hour"
 max      = 60
 ```
 
-A worker's file may also carry its own `[[grant]]`, `[[action]]`,
-`[[trust]]`, `[[expose]]`, and `[context]`/`[knowledge]`
-overlays. Overlays merge over org defaults; the knowledge overlay can only
-narrow (disable features, reduce limits) — it cannot re-enable, raise, or
-relax what the org set. Two workers cannot bind the same channel credential.
+A channel's spec may also carry its own `[[grant]]`, `[[action]]`,
+`[[trust]]`, `[[expose]]`, and `[context]`/`[memory]`/`[knowledge]`
+overlays.
 
-`identity.md` sits next to it: owner-authored prose defining who the worker
-is, composed into every run, editable by admins — worker-proposed edits always
-gate ([actions-and-trust.md](actions-and-trust.md)).
+**Narrowing is enforced, not conventional.** Grants, actions and trust
+compile into one ordered list — connection rules, then this channel's, then
+the deployment's — and the judge, the action lookup and the trust ladder each
+take the first match, so a channel's rule is always reached before
+`org.toml`'s. That order is exactly why the loader constrains what a channel
+may write:
+
+| block | what a channel may say | refused |
+|---|---|---|
+| `[[grant]]` | `verdict = "deny"` | `allow` and `tunnel` — egress is granted deployment-wide |
+| `[[action]]` | an action `org.toml` already grants, at a trust level no looser (`auto` > `earned` > `gate`) | an action the deployment withheld; a trust level above the deployment's |
+| `[[trust]]` | `level = "gate"` | `auto`, `earned` |
+| `[[budget.limit]]` | any limit — every applicable one binds, so a channel cap narrows by construction | currencies, vars and meters, which are deployment-level |
+
+A spec that would widen is a config error naming the channel and the rule, so
+it never loads at all. The `[context]` and `[memory]` overlays merge over the
+deployment's defaults; the `[knowledge]` overlay may only disable features and
+reduce limits — it cannot re-enable, raise, or relax what `org.toml` set.
+
+This is the one config file a room may write for itself: `file_update` is a
+check-and-set edit validated against exactly these rules before it lands, and
+reverted if the result breaks the wider config
+([actions-and-trust.md](actions-and-trust.md)).
+
+`heartbeat`, `[[trigger]]` and `[channels]` are hard errors here — the first
+two because the pulse is the dispatch loop's own host-side tick and periodic
+work is an ordinary recurring template in the channel's schedule
+([work.md](work.md)), the third because a bot binds to its connection.
 
 ## connections/\<name\>.toml
 
@@ -203,7 +264,8 @@ stem is the vault credential name.
 | key | required | meaning |
 |---|---|---|
 | `provider` | yes | registry entry (login flow + inject template), or any name if inline inject is given |
-| `[grant.<worker>]` | no | availability edge, one per worker (`[grant.org]` = fleet-wide); its keys scope the edge to provider dimensions. None = connected, granted to no one. Legacy `workers = ["dobby"]` / `scope = "org"` + `[restrict]` still parse as identical edges |
+| `[grant.<slug>]` | no | availability edge, one per channel (`[grant.org]` = deployment-wide); its keys scope the edge to provider dimensions. None = connected, granted to no one. Legacy `workers = […]` / `scope = "org"` + `[restrict]` still parse as identical edges |
+| `listen` | no | `listen = true` (or a `[listen]` table) starts this platform's listener at `server start`, using this file's credential. One deployment is one bot per platform: two connections declaring a listener for the same platform is a config error |
 | `hosts` | yes | allowed hostnames |
 | `methods` | no (default `["*"]` — all) | allowed HTTP methods; list verbs (e.g. `["GET"]`) to narrow the grant |
 | `env` | yes | the sentinel env var the box sees |

@@ -44,7 +44,7 @@ pub async fn supervised(worker: String, platform: String, credential: String) {
 /// listener per (worker, platform) across processes (a second `server start`
 /// must not double-connect a bot and double-file tasks).
 pub async fn listen_worker(worker: &str, platform: &str, credential: &str) -> Result<(), BErr> {
-    let _listener_lock = ListenerLock::acquire(worker, platform)?;
+    let _listener_lock = ListenerLock::acquire(credential, platform)?;
 
     let cred = crate::credential::vault::get_credential(credential).ok_or_else(|| {
         format!(
@@ -115,13 +115,19 @@ struct ListenerLock {
 }
 
 impl ListenerLock {
-    fn acquire(worker: &str, platform: &str) -> Result<Self, BErr> {
+    /// Keyed on the bot, not on a mind. One deployment is one identity, so a
+    /// listener belongs to the credential it dials out with — and the run a
+    /// message produces belongs to the channel it arrived in, resolved per
+    /// message. Keying this on a worker name is what left the slot empty and
+    /// the bot silently backing off forever.
+    fn acquire(credential: &str, platform: &str) -> Result<Self, BErr> {
+        let worker = credential;
         if worker.is_empty()
             || !worker
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return Err(format!("invalid worker name \"{worker}\"").into());
+            return Err(format!("invalid listener credential \"{worker}\"").into());
         }
         // Discord keeps the legacy `<worker>.lock` name; other platforms get
         // their own lock so one worker can listen on several.
@@ -130,7 +136,7 @@ impl ListenerLock {
         } else {
             format!("{worker}.{platform}")
         };
-        Self::acquire_path(worker, platform, paths::worker_listener_lock(&lock_name))
+        Self::acquire_path(worker, platform, paths::listener_lock(&lock_name))
     }
 
     fn acquire_path(worker: &str, platform: &str, path: PathBuf) -> Result<Self, BErr> {

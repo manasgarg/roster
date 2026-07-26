@@ -1,11 +1,11 @@
 //! `roster server runs` inspection — every execution, including warm Discord
 //! sessions that intentionally bypass the durable task queue.
 
+use crate::mind::context as context_compiler;
+use crate::mind::journal;
 use crate::run::runlog;
 use crate::util::BErr;
 use crate::work::tms;
-use crate::worker::context as context_compiler;
-use crate::worker::journal;
 
 pub fn ls(worker: Option<&str>, limit: usize, json: bool) -> Result<(), BErr> {
     if limit == 0 {
@@ -35,14 +35,14 @@ pub fn ls(worker: Option<&str>, limit: usize, json: bool) -> Result<(), BErr> {
     }
     if runs.is_empty() {
         println!(
-            "no runs yet — every session lands here once a worker runs \
-             (roster talk <worker>, roster worker run <worker> \"<prompt>\", or a dispatched task)"
+            "no runs yet — every session lands here once a room runs \
+             (roster talk, roster channel run <channel> \"<prompt>\", or a dispatched task)"
         );
         return Ok(());
     }
     println!(
         "{:<29}  {:<10}  {:<9}  {:<10}  {:<17}  SCOPE/TASK",
-        "RUN", "WORKER", "KIND", "STATE", "STARTED (UTC)"
+        "RUN", "CHANNEL", "KIND", "STATE", "STARTED (UTC)"
     );
     for run in runs {
         let scope = run

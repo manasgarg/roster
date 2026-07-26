@@ -1,15 +1,19 @@
 # Roster documentation
 
-Roster runs **workers** — software colleagues that keep working when you're
-not watching — inside governance machinery you own: a default-deny gateway,
+Roster runs a **software colleague** that keeps working when you're not
+watching — inside governance machinery you own: a default-deny gateway,
 injected credentials, budgets as ledgers, human approval gates, earned
 trust, and a permanent audit record. *Rent the intelligence; own the
 governance.*
 
+A deployment is one identity across every surface it speaks through, and one
+**channel** per room it works in — each room its own mind, with its own
+history, memory, work, and knowledge.
+
 ## Start here
 
 - **[Getting started](getting-started.md)** — from a fresh machine to a
-  working, governed worker.
+  working, governed deployment.
 - **[Architecture](architecture.md)** — the trust boundary, the one daemon,
   and the life of a task.
 - **[The security model](security.md)** — the threat model, the mechanisms,
@@ -29,12 +33,13 @@ governance.*
 - **[The box](box.md)** — the locked-down container: no route, no secrets,
   a real toolbelt.
 
-## What a worker knows
+## What a channel knows
 
-- **[Memory](memory.md)** — worker-owned memory of people and
-  conversations, kept in the store.
-- **[The store](store.md)** — each worker's durable read-write directory:
-  worker-managed layout, snapshots, restore, and the locking discipline.
+- **[Memory](memory.md)** — a room's own memory of people and
+  conversations, kept in its store.
+- **[The store](store.md)** — each channel's durable read-write directory:
+  a layout it manages itself, snapshots, restore, and the locking
+  discipline.
 - **[Repos](repos.md)** — gated host git repositories (the knowledge repo
   among them), and the boundary that keeps person-data out of them.
 - **[Compiled context](context.md)** — exactly what each run sees, traced

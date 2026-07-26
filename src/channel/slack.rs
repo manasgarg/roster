@@ -415,7 +415,9 @@ async fn handle_message(
     if surface_id.is_empty() {
         return;
     }
-    let channel_id = crate::channel::links::logical_of(surface_id);
+    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
+        return;
+    };
     let channel_id = channel_id.as_str();
     let is_dm = event["channel_type"].as_str() == Some("im");
     if is_dm {
@@ -490,7 +492,7 @@ async fn handle_message(
     } else {
         format!(" [reply via slack_send to channel id {surface_id}, in mrkdwn]")
     };
-    let context = crate::worker::memory::RunContext {
+    let context = crate::mind::memory::RunContext {
         provider: "slack".into(),
         channel_id: Some(channel_id.to_string()),
         surface_id: Some(surface_id.to_string()),
@@ -501,6 +503,8 @@ async fn handle_message(
         role: role.to_string(),
         is_dm,
         inbound: false, // live channel context carries ids; inbound marks relay tasks
+        // a live Slack turn: conversation content is present.
+        exposure: crate::mind::memory::Exposure::Conversation,
     };
     eprintln!("slack: {user_id} ({role}) in {channel_id} → session");
     route_to_session(
@@ -568,19 +572,23 @@ const SESSION_IDLE_SECS: u64 = 90;
 /// message). No typing indicator: Socket Mode has none.
 #[allow(clippy::too_many_arguments)]
 async fn route_to_session(
-    worker: &str,
+    // The listener's credential — the run keys on the channel, not on this.
+    _listener: &str,
     channel_id: &str,
     surface_id: &str,
     author_label: String,
     text: String,
-    context: crate::worker::memory::RunContext,
+    context: crate::mind::memory::RunContext,
     history: Vec<Value>,
     bot_token: &str,
 ) {
     let start_context = context.clone();
-    // Key by (worker, LOGICAL channel) so two workers sharing a channel don't
-    // collide and linked same-provider surfaces land in one session; failure
-    // notes go to the SURFACE the person is actually looking at.
+    // The run's identity is the CHANNEL — one channel is one mind, so the
+    // session's store, memory and subject are the room's. `worker` here names
+    // the listener's credential, never the run.
+    let worker = channel_id;
+    // Linked same-provider surfaces land in one session; failure notes go to
+    // the SURFACE the person is actually looking at.
     let key = crate::channel::discord::session_key(worker, channel_id);
     let message = crate::run::boxed::SessionMessage {
         text,
@@ -617,7 +625,7 @@ async fn route_to_session(
         let failed = crate::run::boxed::run_session(
             &w,
             &run_id,
-            crate::worker::context::RunSurface::SlackSession,
+            crate::mind::context::RunSurface::SlackSession,
             start_context,
             rx,
             SESSION_IDLE_SECS,

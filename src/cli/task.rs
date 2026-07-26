@@ -1,11 +1,11 @@
-//! `roster worker task` — file, list, and inspect tasks: the human window
+//! `roster channel task` — file, list, and inspect tasks: the human window
 //! into the TMS partition (docs/work.md).
 
 use crate::util::BErr;
 use crate::work::tms;
 
 pub fn add(worker: &str, ceiling: f64, proactive: bool, prompt: String) -> Result<(), BErr> {
-    crate::worker::require_worker(worker)?;
+    crate::mind::require_worker(worker)?;
     if prompt.trim().is_empty() {
         return Err("task add needs a prompt".into());
     }
@@ -27,7 +27,7 @@ pub fn add(worker: &str, ceiling: f64, proactive: bool, prompt: String) -> Resul
     .map_err(|e| e.to_string())?;
     println!("queued {} for {} ({kind})", t.id, t.worker);
     if gateway_up_quick() {
-        println!("watch it: roster worker task show {}", t.id);
+        println!("watch it: roster channel task show {}", t.id);
     } else {
         println!("note: the server isn't running — this task will wait (roster server start)");
     }
@@ -93,8 +93,13 @@ pub fn show(id: &str) -> Result<(), BErr> {
         println!("error    {}", crate::run::runlog::one_line(error, 300));
     }
     println!("filed by {}  (standing: {})", t.created_by, t.standing);
+    // A surface, not the logical channel — `worker` above already names the
+    // channel, and in a linked one the two differ.
     if let Some(ch) = &t.tags.channel {
-        println!("channel  {ch}");
+        match &t.tags.provider {
+            Some(p) => println!("reply to {p} surface {ch}"),
+            None => println!("reply to {ch}"),
+        }
     }
     if let Some(u) = &t.tags.user {
         println!("user     {u}");
@@ -132,7 +137,7 @@ pub fn show(id: &str) -> Result<(), BErr> {
 
     // The full timeline from this task's run — the worker's own journal.
     if let Some(run) = &t.run_id {
-        let events = crate::worker::journal::for_run(&t.subject(), run);
+        let events = crate::mind::journal::for_run(&t.subject(), run);
         if !events.is_empty() {
             println!(
                 "\njournal (run {run}, {} event{}):",
@@ -157,7 +162,7 @@ pub fn show(id: &str) -> Result<(), BErr> {
 pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     // A typo'd name must not read as "no tasks".
     if let Some(w) = worker {
-        crate::worker::require_worker(w)?;
+        crate::mind::require_worker(w)?;
     }
     let scoped = |w: &str| worker.map(|name| name == w).unwrap_or(true);
     let mut tasks = tms::list_all();
@@ -197,7 +202,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if tasks.is_empty() && recurring.is_empty() && recent.is_empty() {
         let name = worker.unwrap_or("<worker>");
         println!(
-            "no tasks{} — file one: roster worker task add {name} \"<prompt>\"",
+            "no tasks{} — file one: roster channel task add {name} \"<prompt>\"",
             worker.map(|w| format!(" for {w}")).unwrap_or_default()
         );
         return Ok(());
@@ -205,7 +210,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !tasks.is_empty() {
         println!(
             "{:<12}  {:<10}  {:<12}  {:<9}  {:<17}  {:<17}  PROMPT",
-            "TASK", "WORKER", "STATE", "STANDING", "SCHEDULED", "UPDATED (UTC)"
+            "TASK", "CHANNEL", "STATE", "STANDING", "SCHEDULED", "UPDATED (UTC)"
         );
         for t in &tasks {
             let prompt = crate::run::runlog::one_line(&t.prompt, 44);
@@ -231,7 +236,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !recurring.is_empty() {
         println!(
             "\n{:<12}  {:<10}  {:<16}  {:<9}  PROMPT",
-            "RECURRING", "WORKER", "SCHEDULE", "STANDING"
+            "RECURRING", "CHANNEL", "SCHEDULE", "STANDING"
         );
         for r in &recurring {
             println!(
@@ -248,7 +253,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
     if !recent.is_empty() {
         println!(
             "\n{:<12}  {:<10}  {:<12}  {:<17}  PROMPT (failed: the error)",
-            "RECENT", "WORKER", "OUTCOME", "FINISHED (UTC)"
+            "RECENT", "CHANNEL", "OUTCOME", "FINISHED (UTC)"
         );
         for (ts, t) in &recent {
             let note = match (&t.state[..], &t.error) {
@@ -265,7 +270,7 @@ pub fn ls(worker: Option<&str>, json: bool) -> Result<(), BErr> {
             );
         }
     }
-    println!("\nfull history: roster server runs ls   one task: roster worker task show <id>");
+    println!("\nfull history: roster server runs ls   one task: roster channel task show <id>");
     Ok(())
 }
 

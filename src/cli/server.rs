@@ -88,7 +88,8 @@ pub async fn run(cap: usize, once: bool, no_listen: bool, addr: Option<&str>) ->
         let plan = crate::channel::listen::plan();
         if plan.is_empty() {
             eprintln!(
-                "listeners: none configured (a worker opts in via [channels] in its worker.toml)"
+                "listeners: none configured (declare a bot's listener with `listen` on \
+                 its connection file, or: roster connection add discord)"
             );
         }
         for (worker, platform, credential) in plan {
@@ -98,7 +99,7 @@ pub async fn run(cap: usize, once: bool, no_listen: bool, addr: Option<&str>) ->
         }
         if let Ok(c) = crate::config::snapshot() {
             if let Some(first) = c.workers.first() {
-                eprintln!("talk to a worker from another terminal: roster talk {first}");
+                eprintln!("talk to it from another terminal: roster talk {first}");
             }
         }
     }
@@ -114,8 +115,8 @@ pub async fn run(cap: usize, once: bool, no_listen: bool, addr: Option<&str>) ->
                     continue;
                 };
                 for w in &c.workers {
-                    let keep = crate::worker::storage::load(w).store.snapshots;
-                    match crate::worker::store::snapshot(w, None, keep) {
+                    let keep = crate::mind::storage::load(w).store.snapshots;
+                    match crate::mind::store::snapshot(w, None, keep) {
                         Ok(Some(o)) => {
                             eprintln!("store sweep {w}: snapshot ({} changes)", o.changes)
                         }
@@ -259,14 +260,13 @@ pub fn validate() -> Result<(), BErr> {
     match crate::config::load() {
         Ok(c) => {
             println!(
-                "config valid: {} worker(s) [{}], {} grant(s), {} action(s), {} trust rule(s), {} limit(s), {} heartbeat(s), {} listener(s), {} exposure(s)",
+                "config valid: {} channel(s) [{}], {} grant(s), {} action(s), {} trust rule(s), {} limit(s), {} listener(s), {} exposure(s)",
                 c.workers.len(),
                 c.workers.join(", "),
                 c.policy.rules.len(),
                 c.actions.actions.len(),
                 c.actions.trust.len(),
                 c.budget.limits.len(),
-                c.heartbeats.len(),
                 c.listeners.len(),
                 c.exposes.len(),
             );
@@ -349,7 +349,7 @@ pub async fn status(json: bool) -> Result<(), BErr> {
 
     // Config parses? (It loads live — no staleness concept.)
     let config = match crate::config::load() {
-        Ok(c) => format!("valid ({} worker(s))", c.workers.len()),
+        Ok(c) => format!("valid ({} channel(s))", c.workers.len()),
         Err(errors) => format!(
             "INVALID — {} error(s); run: roster server validate",
             errors.len()

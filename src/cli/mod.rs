@@ -6,10 +6,9 @@
 pub mod approvals;
 pub mod channel;
 pub mod connections;
-pub mod create;
 pub mod init;
 pub mod knowledge;
+pub mod mind;
 pub mod runs;
 pub mod server;
 pub mod task;
-pub mod worker;

@@ -42,13 +42,17 @@ complete first); cancel a task by omitting it; create or retire
 recurring templates (`schedule` is 5-field cron in the host's local
 time, like `"0 9 * * 1-5"`).
 
-## What you can't touch
+## Nothing wakes you on its own
 
-The heartbeat template is host-owned; `set_tasks` cannot change it.
-It wakes you at least every N minutes to look at your list, do what's
-due, and tidy the plan — so nothing in your file is ever more than
-one heartbeat from a chance to act, and if a run crashes, the file
-survives and the next heartbeat recovers the plan.
+There is no background pulse. You run when someone speaks to you, or
+when something in this file comes due — and nothing else. The host's
+timer only starts what your plan already says is due, so this file is
+the whole of your future here.
+
+That makes unfinished work a real loss: it is not picked up later
+unless a task carries it. If you have to stop part-way, file the
+remainder before you end, with enough in the prompt to resume from
+cold.
 
 ## Finishing
 

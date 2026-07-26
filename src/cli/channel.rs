@@ -1,14 +1,15 @@
 //! `roster channel` — manage channels (conversations). `trust`/`untrust` is the
 //! security designation (a trusted channel's non-admin participants may
-//! administer, and the worker replies there without a gate; an untrusted
-//! channel's are content-only). Everything else is tuning, through one uniform
+//! administer, and replies land there without a gate; an untrusted channel's
+//! are content-only). Everything else is tuning, through one uniform
 //! `set <id> <key> <value>`. The Discord `/channel …` slash commands map here.
 
 use crate::channel::discord::{self, ChannelSettings};
 use crate::util::BErr;
 
-const SET_KEYS: &str =
-    "mode, memory, memory-inferred, memory-kinds, memory-retention, memory-notes, memory-chars";
+/// Every key `set` accepts. Naming one it rejects sends the operator (and
+/// the docs) after a setting that does not exist.
+const SET_KEYS: &str = "mode";
 
 /// A channel's human identity: its linked surfaces, what the listener
 /// learned ("#general @ rototo", "DM with jane"), or derived for terminal
@@ -18,7 +19,11 @@ pub fn describe(channel_id: &str) -> String {
     if members.len() > 1 {
         return format!("linked: {}", members.join(", "));
     }
-    if let Some(meta) = discord::channel_meta(channel_id) {
+    // Meta is surface-keyed — it is built from platform-native ids and stays
+    // with the surface — so a channel that carries a slug reads its single
+    // member's record rather than its own name.
+    let meta_key = members.first().map(String::as_str).unwrap_or(channel_id);
+    if let Some(meta) = discord::channel_meta(meta_key) {
         let platform = meta.get("platform").and_then(|v| v.as_str()).unwrap_or("?");
         let name = meta.get("name").and_then(|v| v.as_str()).unwrap_or("");
         return match meta.get("server").and_then(|v| v.as_str()) {
@@ -34,15 +39,87 @@ pub fn describe(channel_id: &str) -> String {
     "-".into()
 }
 
+/// `roster channel add <slug> <surface-id>` — declare a room this
+/// deployment serves, under a name you pick.
+///
+/// This is the authored counterpart to autoprovisioning: with
+/// `[fleet] autoprovision = false` (the default) it is the *only* way a room
+/// becomes a channel, which is what keeps a bot's invitation list from
+/// minting a mind per room.
+pub fn add(slug: &str, surface_id: &str) -> Result<(), BErr> {
+    crate::channel::links::adopt_as(surface_id, slug)?;
+
+    // The config directory is scaffolded, not required: a channel with no
+    // spec runs on deployment policy, and that is the normal case. What the
+    // file is *for* is narrowing — so it is seeded empty of grants.
+    let spec = crate::paths::channel_spec_file(slug);
+    if !spec.exists() {
+        if let Some(dir) = spec.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(
+            &spec,
+            format!(
+                "# Channel spec — ADMIN-ONLY. Narrows org.toml at scope \"org/{slug}\".\n\
+                 # A channel may only tighten what the deployment grants, never widen it.\n\
+                 slug = \"{slug}\"\n"
+            ),
+        )?;
+        println!("created {}", spec.display());
+    }
+
+    println!("channel {slug} now serves surface {surface_id}");
+    println!("  identity  {} (deployment-wide)", identity_source());
+    println!("\nnext: roster channel show {slug}");
+    Ok(())
+}
+
+/// Where this deployment's identity is read from — one file, every channel.
+fn identity_source() -> String {
+    let path = crate::paths::identity_file();
+    match path.is_file() {
+        true => path.display().to_string(),
+        false => format!("{} (not written yet)", path.display()),
+    }
+}
+
+/// Every channel this deployment knows, in one place.
+///
+/// Three things can make a channel real and they do not imply each other: a
+/// settings row (written only when trust or mode leaves its default), a
+/// registry entry (`channel add`, `link`, autoprovisioning), and a config
+/// directory. Listing only the first — which is what `ls` used to do — hides
+/// every channel running on defaults, including one just added.
+fn known_channels() -> std::collections::BTreeMap<String, ChannelSettings> {
+    // BTreeMap, not the settings map's HashMap: a listing that reorders
+    // itself between invocations is hard to read and harder to diff.
+    let mut map: std::collections::BTreeMap<String, ChannelSettings> =
+        discord::channel_settings_all().into_iter().collect();
+    let from_config = std::fs::read_dir(crate::paths::channels_config_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned());
+    for slug in crate::channel::links::registered()
+        .into_iter()
+        .chain(from_config)
+    {
+        map.entry(slug).or_default();
+    }
+    map
+}
+
 pub fn ls(json: bool) -> Result<(), BErr> {
-    let map = discord::channel_settings_all();
+    let map = known_channels();
     if json {
         println!("{}", serde_json::to_string_pretty(&map)?);
         return Ok(());
     }
     if map.is_empty() {
-        println!("no channels configured — channels appear when a worker binds one ([channels] in its worker.toml) or when you talk to a worker in the terminal (roster talk <name>)");
+        println!("no channels configured — add one with: roster channel add <name> <surface-id>");
         println!("until configured, every channel defaults to untrusted, mode=all");
+        println!("{}", autoprovision_note());
         return Ok(());
     }
     println!("{:<22}  {:<28}  {:<9}  MODE", "CHANNEL", "WHERE", "TRUST");
@@ -55,12 +132,26 @@ pub fn ls(json: bool) -> Result<(), BErr> {
             s.mode,
         );
     }
-    println!("\ndetails: roster channel show <id>");
+    println!("\n{}", autoprovision_note());
+    println!("details: roster channel show <id>");
     Ok(())
 }
 
+/// Whether rooms nobody configured get served. Worth stating on every
+/// listing: with it off, silence from a room is policy rather than a fault,
+/// and that is not otherwise visible anywhere.
+fn autoprovision_note() -> String {
+    let on = crate::config::load()
+        .map(|c| c.fleet.autoprovision)
+        .unwrap_or(false);
+    match on {
+        true => "autoprovision on — a room this deployment can see becomes a channel on its first message ([fleet] in org.toml)".into(),
+        false => "autoprovision off — only channels listed here are served; add more with: roster channel add <name> <surface-id>".into(),
+    }
+}
+
 pub fn show(channel_id: &str) -> Result<(), BErr> {
-    let map = discord::channel_settings_all();
+    let map = known_channels();
     let s = map.get(channel_id).cloned().unwrap_or_default();
     let configured = map.contains_key(channel_id);
     println!(
@@ -87,9 +178,16 @@ pub fn show(channel_id: &str) -> Result<(), BErr> {
         if s.trusted { "trusted" } else { "untrusted" }
     );
     println!(
-        "mode      {:<10} (all = every message wakes the worker; mention = @mention/DM only)",
+        "mode      {:<10} (all = every message wakes a run; mention = @mention/DM only)",
         s.mode
     );
+    // A channel is a mind, so "show" owes the whole picture: its spec and
+    // identity, what it is holding in the queue and at the gate, what it has
+    // spent, and where its knowledge lives.
+    if configured {
+        println!();
+        crate::cli::mind::show(channel_id, false)?;
+    }
     Ok(())
 }
 
@@ -151,7 +249,11 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
     if !crate::channel::links::safe_component(channel_id) {
         return Err(format!("invalid channel id \"{channel_id}\"").into());
     }
-    if let Some(name) = crate::channel::links::in_registry(channel_id) {
+    // Refuse only a genuinely *shared* conversation. The registry names every
+    // channel now, not just linked ones, so "has a registry entry" no longer
+    // means "linked" — membership of more than one surface does.
+    let name = crate::channel::links::logical_of(channel_id);
+    if crate::channel::links::surfaces_of(&name).len() > 1 {
         return Err(format!(
             "\"{channel_id}\" is part of linked channel \"{name}\" — unlink its surfaces first \
              (roster channel show {name}), then remove them individually"
@@ -161,14 +263,42 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
 
     let record = paths::channel_dir(channel_id);
     let configured = discord::channel_settings_all().contains_key(channel_id);
-    let store_owners: Vec<String> = crate::worker::names()
-        .into_iter()
-        .filter(|w| paths::worker_channel_store_dir(w, channel_id).is_dir())
-        .collect();
-    if !record.is_dir() && !configured && store_owners.is_empty() {
+    let registered = crate::channel::links::registered()
+        .iter()
+        .any(|c| c == channel_id);
+    if !record.is_dir() && !configured && !registered {
         return Err(
             format!("no channel \"{channel_id}\" (known channels: roster channel ls)").into(),
         );
+    }
+
+    // Refuse while the room is mid-flight. A live task would come back to a
+    // partition that no longer exists, and a pending gate would resolve into
+    // one — both silent, both unrecoverable by the operator who typed this.
+    let live: Vec<String> = crate::work::tms::load(channel_id)
+        .tasks
+        .iter()
+        .filter(|t| t.live())
+        .map(|t| format!("{} ({})", t.id, t.state))
+        .collect();
+    if !live.is_empty() {
+        return Err(format!(
+            "{channel_id} still has live work: {} — let it finish or curate it first \
+             (roster channel task ls)",
+            live.join(", ")
+        )
+        .into());
+    }
+    let pending = crate::action::gate::for_worker(channel_id)
+        .iter()
+        .filter(|g| g.state == "pending")
+        .count();
+    if pending > 0 {
+        return Err(format!(
+            "{channel_id} has {pending} gate(s) awaiting approval — resolve them first \
+             (roster server approvals ls)"
+        )
+        .into());
     }
 
     let stamp: String = crate::util::now_rfc3339()
@@ -202,21 +332,25 @@ pub fn rm(channel_id: &str, yes: bool) -> Result<(), BErr> {
         }
     }
 
+    // The registry is the channel roster now, so a removal that leaves the
+    // entry behind leaves the channel listed and enumerable — dispatch would
+    // still walk it, and `ls` would still show it.
+    if crate::channel::links::forget(channel_id)? {
+        println!("dropped {channel_id} from the channel registry");
+    }
     if discord::remove_channel_settings(channel_id)? {
         println!("dropped settings for {channel_id} (trust and mode revert to the defaults)");
     }
+    // One rename takes the whole mind: the record dir IS the channel's
+    // footprint now — history, files, store, snapshots, tasks, journal,
+    // gates, knowledge and skills. Archiving anything from inside it
+    // afterwards would be reaching into a directory that has already moved.
     if record.is_dir() {
         std::fs::create_dir_all(&trash)?;
         std::fs::rename(&record, trash.join("record"))?;
         println!("archived record → {}", trash.join("record").display());
     }
-    for worker in &store_owners {
-        std::fs::create_dir_all(&trash)?;
-        let dest = trash.join(format!("store-{worker}"));
-        std::fs::rename(paths::worker_channel_store_dir(worker, channel_id), &dest)?;
-        println!("archived {worker}'s channel store → {}", dest.display());
-    }
-    println!("restore: move the directories back; delete for good: remove the trash entry");
+    println!("restore: move the directory back; delete for good: remove the trash entry");
     println!(
         "note: if a listener still shares this conversation, the channel reappears \
          (with default settings) on its next message"

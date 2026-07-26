@@ -9,7 +9,7 @@
 //! Known limit, stated honestly: paraphrase passes the scan — the hard
 //! guarantee is the read-only mount; the scan polices the choke point.
 
-use crate::worker::memory::RunContext;
+use crate::mind::memory::RunContext;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn task_prompt_gate_denies_person_references_from_interaction_runs_only() {
-        let clean = RunContext::default();
+        let clean = RunContext::clean();
         let relay = RunContext {
             inbound: true,
             ..Default::default()

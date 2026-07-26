@@ -39,8 +39,9 @@ struct Cli {
 enum Cmd {
     /// Initialize the deployment: config, data, and state roots (XDG)
     Init,
-    /// The owned machinery: daemon, config, approval desk, run log (bare: status)
+    /// The owned machinery: daemon, config, approval desk, run log
     #[command(
+        arg_required_else_help = true,
         after_help = "glossary: a box is the sandboxed container one session runs in; a gate is a \
                       proposed action awaiting your approval; a grant is an egress rule in org.toml; \
                       an exposure is a credential env var a grant injects; a listener connects \
@@ -51,7 +52,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<ServerCmd>,
     },
-    /// Connections to external services: catalog, add, inspect, remove (bare: ls)
+    /// Connections to external services: catalog, add, inspect, remove
+    #[command(arg_required_else_help = true)]
     Connection {
         #[command(subcommand)]
         cmd: Option<ConnectionCmd>,
@@ -64,8 +66,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<WorkerCmd>,
     },
-    /// The rooms this deployment serves — each one a mind (bare: ls)
+    /// The rooms this deployment serves — each one a mind
     #[command(
+        arg_required_else_help = true,
         after_help = "glossary: a surface is a platform-native place this deployment exists — a \
                       Discord channel, a Slack DM, your terminal; a channel is the mind roster \
                       keeps for it: its history, purpose, trust, store, queue, memory and \
@@ -124,19 +127,20 @@ enum ServerCmd {
     /// Parse and check all config; print every error (config loads live)
     #[command(alias = "deploy")]
     Validate,
-    /// The approval desk: what is pending your approval; inspect, approve, deny (bare: ls)
-    #[command(alias = "gates")]
+    /// The approval desk: what is pending your approval; inspect, approve, deny
+    #[command(alias = "gates", arg_required_else_help = true)]
     Approvals {
         #[command(subcommand)]
         cmd: Option<ApprovalsCmd>,
     },
     /// The pre-promotion spelling of `roster channel` — same commands
-    #[command(hide = true)]
+    #[command(hide = true, arg_required_else_help = true)]
     Channel {
         #[command(subcommand)]
         cmd: Option<ChannelCmd>,
     },
-    /// The run log: every session, whoever it was attributed to (bare: ls)
+    /// The run log: every session, whoever it was attributed to
+    #[command(arg_required_else_help = true)]
     Runs {
         #[command(subcommand)]
         cmd: Option<RunsCmd>,
@@ -240,7 +244,8 @@ enum ChannelCmd {
         #[arg(required = true, value_name = "PROMPT")]
         prompt: Vec<String>,
     },
-    /// Its durable work: add, relay, ls, show, requeue (bare: ls)
+    /// Its durable work: add, relay, ls, show, requeue
+    #[command(arg_required_else_help = true)]
     Task {
         #[command(subcommand)]
         cmd: Option<TaskCmd>,
@@ -588,7 +593,7 @@ async fn main() {
     let result: Result<(), Box<dyn std::error::Error>> = match cli.command {
         Cmd::Init => cli::init::run(),
         Cmd::Server { cmd } => match cmd {
-            None => cli::server::status(false).await,
+            None => unreachable!("clap prints server help when its subcommand is omitted"),
             Some(ServerCmd::Start {
                 cap,
                 no_listen,
@@ -598,7 +603,9 @@ async fn main() {
             Some(ServerCmd::Status { json }) => cli::server::status(json).await,
             Some(ServerCmd::Validate) => cli::server::validate(),
             Some(ServerCmd::Approvals { cmd }) => match cmd {
-                None => cli::approvals::ls(false),
+                None => {
+                    unreachable!("clap prints approvals help when its subcommand is omitted")
+                }
                 Some(ApprovalsCmd::Ls { json }) => cli::approvals::ls(json),
                 Some(ApprovalsCmd::Show { id }) => cli::approvals::show(&id),
                 Some(ApprovalsCmd::Approve { id, note }) => {
@@ -608,7 +615,7 @@ async fn main() {
             },
             Some(ServerCmd::Channel { cmd }) => run_channel_cmd(cmd).await,
             Some(ServerCmd::Runs { cmd }) => match cmd {
-                None => cli::runs::ls(None, 20, false),
+                None => unreachable!("clap prints runs help when its subcommand is omitted"),
                 Some(RunsCmd::Ls {
                     worker,
                     limit,
@@ -619,7 +626,7 @@ async fn main() {
             },
         },
         Cmd::Connection { cmd } => match cmd {
-            None => cli::connections::ls(false),
+            None => unreachable!("clap prints connection help when its subcommand is omitted"),
             Some(ConnectionCmd::Catalog) => cli::connections::catalog(),
             Some(ConnectionCmd::Add {
                 service,
@@ -746,7 +753,7 @@ async fn main() {
 /// `roster server channel …` (the pre-promotion path, kept as an alias).
 fn run_task_cmd(cmd: Option<TaskCmd>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        None => cli::task::ls(None, false),
+        None => unreachable!("clap prints task help when its subcommand is omitted"),
         Some(TaskCmd::Add {
             worker,
             ceiling,
@@ -766,7 +773,7 @@ fn run_task_cmd(cmd: Option<TaskCmd>) -> Result<(), Box<dyn std::error::Error>> 
 
 async fn run_channel_cmd(cmd: Option<ChannelCmd>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        None => cli::channel::ls(false),
+        None => unreachable!("clap prints channel help when its subcommand is omitted"),
         Some(ChannelCmd::Add { slug, surface_id }) => cli::channel::add(&slug, &surface_id),
         Some(ChannelCmd::Ls { json }) => cli::channel::ls(json),
         Some(ChannelCmd::Show { channel_id }) => cli::channel::show(&channel_id),
@@ -833,4 +840,59 @@ fn legacy_pointer(first: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use clap::error::ErrorKind;
+
+    fn assert_scoped_help(args: &[&str], usage: &str) {
+        match Cli::try_parse_from(args) {
+            Err(error) => {
+                assert_eq!(
+                    error.kind(),
+                    ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                );
+                assert!(
+                    error.to_string().contains(usage),
+                    "help for {args:?} did not contain {usage:?}"
+                );
+            }
+            Ok(_) => panic!("{args:?} parsed without the required subcommand"),
+        }
+    }
+
+    #[test]
+    fn bare_command_groups_print_their_scoped_help() {
+        for (args, usage) in [
+            (&["roster", "server"][..], "Usage: roster server [COMMAND]"),
+            (
+                &["roster", "connection"][..],
+                "Usage: roster connection [COMMAND]",
+            ),
+            (
+                &["roster", "channel"][..],
+                "Usage: roster channel [COMMAND]",
+            ),
+            (
+                &["roster", "server", "approvals"][..],
+                "Usage: roster server approvals [COMMAND]",
+            ),
+            (
+                &["roster", "server", "runs"][..],
+                "Usage: roster server runs [COMMAND]",
+            ),
+            (
+                &["roster", "server", "channel"][..],
+                "Usage: roster server channel [COMMAND]",
+            ),
+            (
+                &["roster", "channel", "task"][..],
+                "Usage: roster channel task [COMMAND]",
+            ),
+        ] {
+            assert_scoped_help(args, usage);
+        }
+    }
 }

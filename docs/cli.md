@@ -63,9 +63,10 @@ connection rm     <name>
 completions       <shell>   shell completions to stdout (bash, zsh, fish, …)
 ```
 
-A bare noun shows its most useful read-only view: `roster server` is
-`server status`; `roster channel`, `roster connection`, `server approvals`,
-`server runs`, and `channel task` are their `ls`.
+A bare command group prints its scoped help. Name the read-only action
+explicitly: `roster server status`, `roster channel ls`,
+`roster connection ls`, `roster server approvals ls`,
+`roster server runs ls`, or `roster channel task ls`.
 
 ## `roster init`
 

@@ -93,8 +93,13 @@ pub fn show(id: &str) -> Result<(), BErr> {
         println!("error    {}", crate::run::runlog::one_line(error, 300));
     }
     println!("filed by {}  (standing: {})", t.created_by, t.standing);
+    // A surface, not the logical channel — `worker` above already names the
+    // channel, and in a linked one the two differ.
     if let Some(ch) = &t.tags.channel {
-        println!("channel  {ch}");
+        match &t.tags.provider {
+            Some(p) => println!("reply to {p} surface {ch}"),
+            None => println!("reply to {ch}"),
+        }
     }
     if let Some(u) = &t.tags.user {
         println!("user     {u}");

@@ -25,6 +25,10 @@ pub struct Tags {
     /// "discord" | "slack" | "term" — with `channel`, the reply route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// The platform-native **surface** the reply goes to, not the logical
+    /// channel that owns the conversation: this id is handed to a send tool
+    /// and to the host's own failure notice, and only a surface id is one a
+    /// platform will accept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -665,7 +665,15 @@ async fn exec_file_task(worker: &str, payload: &Value, run_id: &str) -> Result<V
             ceiling_min: ceiling,
             tags: crate::work::tms::Tags {
                 provider: Some(context.provider.clone()).filter(|p| !p.is_empty()),
-                channel: context.channel_id.clone(),
+                // The tag is a send target, so it records the surface the ask
+                // arrived on — the same precedence `notice_route` uses. The
+                // logical channel names the conversation and no platform
+                // accepts it: a slug handed to discord_send is not a
+                // snowflake, and the task's whole delivery mandate bounces.
+                channel: context
+                    .surface_id
+                    .clone()
+                    .or_else(|| context.channel_id.clone()),
                 user: context.user_id.clone(),
             },
             scheduled_at,
@@ -1559,6 +1567,48 @@ mod tests {
                 .any(|m| m["content"].as_str() == Some(&content)),
             "notice missing from the channel record: {logged:?}"
         );
+    }
+
+    /// The filed task's route is what the run's briefing prints as "channel
+    /// id exactly", and what the host's failure notice posts to. Both are
+    /// platform calls, so the tag has to be the surface: a logical slug like
+    /// `discord-dm-someone` is not a snowflake, and Discord refuses it.
+    #[tokio::test]
+    async fn a_filed_task_routes_to_the_surface_not_the_logical_channel() {
+        let _sb = sandbox();
+        // No credential and no API base: the receipt cannot be delivered,
+        // which is best-effort by construction and not what this asserts.
+        let context = crate::mind::memory::RunContext {
+            provider: "discord".into(),
+            channel_id: Some("discord-dm-someone".into()),
+            surface_id: Some("1525169793739653291".into()),
+            user_id: Some("u-1".into()),
+            role: "trusted".into(),
+            ..Default::default()
+        };
+        crate::mind::memory::save_run_context("run-1", &context).unwrap();
+
+        let out = exec_file_task("org/dobby", &json!({ "prompt": "dig into it" }), "run-1")
+            .await
+            .unwrap();
+        let task = crate::work::tms::find(out["task_id"].as_str().unwrap()).unwrap();
+        assert_eq!(task.tags.provider.as_deref(), Some("discord"));
+        assert_eq!(task.tags.channel.as_deref(), Some("1525169793739653291"));
+
+        // Records predating the surface/channel split carry the surface in
+        // `channel_id`; it is still the right target.
+        let legacy = crate::mind::memory::RunContext {
+            provider: "discord".into(),
+            channel_id: Some("1451".into()),
+            role: "trusted".into(),
+            ..Default::default()
+        };
+        crate::mind::memory::save_run_context("run-2", &legacy).unwrap();
+        let out = exec_file_task("org/dobby", &json!({ "prompt": "and this" }), "run-2")
+            .await
+            .unwrap();
+        let task = crate::work::tms::find(out["task_id"].as_str().unwrap()).unwrap();
+        assert_eq!(task.tags.channel.as_deref(), Some("1451"));
     }
 
     /// A queued task run has nobody waiting on a channel — no provider, no

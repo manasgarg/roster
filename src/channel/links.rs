@@ -295,10 +295,10 @@ fn slug_taken(slug: &str) -> bool {
 /// Should this surface be served, and as which channel?
 ///
 /// A surface the registry names resolves to its channel. One nobody named is
-/// served only if the deployment allows autoprovisioning — off by default,
-/// because a channel is a whole mind (its own store, memory, knowledge and
-/// skills), and minting one for any room a bot can see is a decision rather
-/// than a side effect (docs/plans/one-identity-one-room.md).
+/// served only if the deployment allows autoprovisioning. Fresh deployments
+/// enable it explicitly; the parser fallback remains off for older configs.
+/// A channel is a whole mind with its own store, memory, knowledge and skills
+/// (docs/plans/one-identity-one-room.md).
 ///
 /// This runs after the scope check, so "in scope" and "is a channel" stay
 /// separate questions: an operator can widen a bot's territory without

@@ -57,8 +57,12 @@ login — always asking first, never silently — or run the login inline.
 Import-and-own: after an import, roster's gateway owns the token refresh,
 and pi simply re-logs-in the next time it needs to.)
 
-That model grant is the *only* egress the deployment has so far — everything
-else is still default-deny.
+That model grant is the *only network egress* the deployment has so far —
+everything else is still default-deny. The starter config does declare the
+built-in governed actions (chat replies, tasks, local config updates, email,
+and repository/skill landings); declaring one only lets the worker propose
+it. External actions start gated, and their executor still needs its own
+connection.
 
 ## Write the identity
 
@@ -140,16 +144,20 @@ listener up.
 
 A listener sees every room the bot was invited to, but seeing a room and
 serving it are separate questions — a channel is a whole mind, with its own
-store, memory, knowledge, and skills. Name the ones you want:
+store, memory, knowledge, and skills. Fresh deployments serve a room and mint
+its channel automatically when its first message arrives.
+
+To choose a stable name before that first message, or when autoprovisioning
+has been disabled, add it explicitly:
 
 ```bash
 roster channel add standup 1234567890123456789
 roster channel ls
 ```
 
-Rooms nobody named are ignored, with a log line naming the command that
-would serve them. To let any room the bot can see become a channel on its
-first message, set `[fleet] autoprovision = true` in `org.toml`.
+`roster init` writes `[fleet] autoprovision = true` in `org.toml`. Set it to
+`false` if rooms should be ignored until an operator names them with
+`roster channel add`.
 
 Channels start untrusted (replies gate); `roster channel trust <id>`
 promotes one, and a DM is trusted the moment it's served. See
@@ -168,10 +176,12 @@ roster channel task ls
 restarts, and `roster channel task show <id>` follows it. See
 [work.md](work.md).
 
-## Let it propose actions
+## Govern its actions
 
-Actions with consequences (email, chat posts, pull requests) must be
-granted before a channel can even propose them:
+The starter `org.toml` declares Roster's built-in actions. Bounded local
+operations such as filing a task are automatic; communication outside the
+room starts gated. To add a custom intent, or restore one you deliberately
+removed, declare it with an action block:
 
 ```toml
 [[action]]
@@ -179,7 +189,7 @@ name     = "email-send"
 executor = "email"
 ```
 
-Proposals then wait at the approval desk:
+Gated proposals wait at the approval desk:
 
 ```bash
 roster server approvals ls

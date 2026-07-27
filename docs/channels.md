@@ -25,6 +25,46 @@ roster connection add discord     # or: slack
 Discord takes the bot token. Slack takes two: the bot token (`xoxb-…`) and
 an app-level token (`xapp-…`, scope `connections:write`) for Socket Mode.
 
+For Slack, enable Socket Mode and the App Home **Messages** tab, then allow
+users to send messages to the app. The recommended bot token scopes are:
+
+```
+app_mentions:read
+channels:history  channels:read
+groups:history    groups:read
+im:history        im:read
+mpim:history      mpim:read
+chat:write        files:read
+users:read        commands
+```
+
+The `*:history` scopes receive messages and recover missed messages/threads;
+the matching `*:read` scopes give channels readable names; `files:read`
+downloads shared uploads into the channel store; `users:read` resolves names
+and workspace-admin authority. `chat:write` sends replies and shows Slack's
+live “is thinking…” assistant status.
+
+Subscribe the bot to `app_mention`, `message.channels`, `message.groups`,
+`message.im`, and `message.mpim`; `file_share` is a message subtype and needs
+no separate event subscription. Add these slash commands, each with a short
+description and no request URL:
+
+```
+/help
+/approvals
+/task
+/runs
+/status
+/actions
+/channel
+/purpose
+/identity
+```
+
+Socket Mode carries the command, so it needs no public request URL. Existing
+apps must be reinstalled after adding OAuth scopes. An older `/roster`
+registration remains accepted as a compatibility alias, but is not needed.
+
 **The bot binds to its connection.** Adding `listen` to the connection file
 is what starts that platform's listener at `server start`, with that file's
 credential:
@@ -64,9 +104,9 @@ memory.
 `roster channel add` also scaffolds `config/channels/<slug>/channel.toml`,
 the optional spec where that room narrows deployment policy for itself
 ([configuration.md](configuration.md)). Whether rooms nobody named are minted
-on their own is `[fleet] autoprovision` in org.toml, off by default — minting
-a mind with a store for every room a bot was ever invited to is not a default
-worth having.
+on their own is `[fleet] autoprovision` in org.toml. Fresh deployments enable
+it, so a room becomes a channel on its first message. Set it to `false` to
+require every room to be named explicitly.
 
 Both listeners **dial out** — Discord's gateway WebSocket, Slack's Socket
 Mode — so nothing ever listens on the internet. Both reconnect with backoff
@@ -79,9 +119,8 @@ each message down the exact same path as a live event — same wake rules,
 same history, stamped with the platform's own send time. Channels the
 listener has never seen get baselined on first connect, so only the very
 first message in a brand-new channel during downtime waits for the next
-message there. One Slack caveat: catch-up recovers top-level messages;
-replies posted into an existing thread while the server was down are not
-recovered.
+message there. Slack keeps additional per-thread cursors and scans recent
+parents, then uses `conversations.replies` to recover replies too.
 
 ## Scoping the bot to a server or channel
 
@@ -146,7 +185,8 @@ Two independent decisions keep a busy channel from becoming noise:
 
 **Waking** is per-channel policy: in `all` mode (the default) every message
 wakes the worker; in `mention` mode only a DM or @mention does, while ambient
-messages are still recorded as history.
+messages are still recorded as history. Use `mention` for a busy room where
+model cost or chat noise matters more than ambient participation.
 
 ```bash
 roster channel set ops mode mention
@@ -183,6 +223,9 @@ terminal — the room is the mind, so there is no session without one.
 
 Replies go out as governed actions (`discord_send`, `slack_send` — the
 Slack one speaks mrkdwn). Trusted channel: auto-send. Untrusted: gate.
+Both platforms show activity while a turn runs: Discord uses its typing
+indicator and Slack uses the supported assistant thread status. Roster clears
+the Slack status on the first reply and Slack also expires it automatically.
 
 Each channel carries a **purpose** — the worker's standing role there — at
 `data/channels/<slug>/purpose.md`, composed into every run in that channel.
@@ -194,19 +237,20 @@ surface, admin-edited, and a worker-side proposal always gates with no trust
 promotion possible. A room shapes what the worker does there; it never
 shapes who it is.
 
-## Slash commands (Discord)
+## Slash commands
 
-The authenticated admin surface, delivered over the same outbound gateway
-connection and role-checked per command:
+The authenticated admin surface is delivered over the same outbound
+connection and role-checked per command. Discord registers the command tree
+directly; Slack exposes the same direct commands (`/task ls`, `/channel mode
+mention`, and so on):
 
 - **Trusted+**: `/approvals ls|show|approve|deny` (also spelled `/gates`),
   `/task ls|add|show|requeue` (also `/queue`), `/channel show`,
   `/purpose show|set`
 - **Admin**: `/channel trust|untrust|mode`, `/runs ls|show`, `/identity show`
 
-`/help` prints the grammar, and the same commands are typed the same way in
-`roster talk`. Slack has no slash commands yet — administer via the CLI, or
-conversationally in trusted channels.
+`/help` prints the grammar on every surface. Slack command results are
+ephemeral.
 
 ## Linked channels: one conversation, several surfaces
 

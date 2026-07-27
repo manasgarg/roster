@@ -71,12 +71,16 @@ The wizard takes the token, stores it in the vault (it never enters the
 container), and declares the listener on the bot's own connection file.
 Restart `roster server start` and it connects and listens.
 
-The bot sees every room it was invited to, but only the rooms you name become
-channels — each one is a whole mind, with a store of its own:
+The bot sees every room it was invited to. On a fresh deployment, the first
+message in a room automatically makes it a channel — a whole mind with a
+store of its own. To give it a stable name before that first message:
 
 ```bash
 roster channel add standup <channel-id>
 ```
+
+Set `[fleet] autoprovision = false` in `org.toml` if every room should require
+this explicit step.
 
 Channels start untrusted — replies wait at the approval desk until you
 promote one:

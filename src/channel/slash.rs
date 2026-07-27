@@ -213,30 +213,73 @@ pub fn complete(line: &str, pos: usize, worker: &str) -> (usize, Vec<String>) {
 
 /// Live values for an argument slot. Reading the stores on every TAB is fine
 /// at interactive cadence.
-fn arg_values(cmd: &str, sub: &str, arg: &str, _worker: &str) -> Vec<String> {
+fn arg_values(cmd: &str, sub: &str, arg: &str, worker: &str) -> Vec<String> {
     let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
     match (cmd, sub, arg) {
-        ("approvals", "show", "id") => crate::action::gate::list_all()
+        ("approvals", "show", "id") => crate::action::gate::for_worker(worker)
             .into_iter()
             .map(|g| g.id)
             .collect(),
-        ("approvals", _, "id") => crate::action::gate::list_pending()
+        ("approvals", _, "id") => crate::action::gate::for_worker(worker)
             .into_iter()
+            .filter(|g| g.state == "pending")
             .map(|g| g.id)
             .collect(),
         ("task", _, "id") => {
-            let mut tasks = crate::work::tms::list_all();
+            let mut tasks: Vec<_> = crate::work::tms::list_all()
+                .into_iter()
+                .filter(|task| task.worker == worker)
+                .collect();
             tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
             tasks.into_iter().take(25).map(|t| t.id).collect()
         }
         ("runs", "show", "run") => crate::run::runlog::list()
             .into_iter()
+            .filter(|run| run.worker == worker)
             .take(25)
             .map(|r| r.id)
             .collect(),
         ("channel", "mode", _) => strs(&["all", "mention"]),
         _ => Vec::new(),
     }
+}
+
+fn gate_for_channel(worker: &str, id: &str) -> Result<crate::action::gate::Gate, String> {
+    let gates = crate::action::gate::for_worker(worker);
+    let full = crate::util::resolve_prefix("gate", id, gates.iter().map(|gate| gate.id.as_str()))
+        .map_err(|error| error.to_string())?;
+    gates
+        .into_iter()
+        .find(|gate| gate.id == full)
+        .ok_or_else(|| format!("no such gate {id}"))
+}
+
+fn task_for_channel(worker: &str, id: &str) -> Result<crate::work::tms::Task, String> {
+    let tasks: Vec<_> = crate::work::tms::list_all()
+        .into_iter()
+        .filter(|task| task.worker == worker)
+        .collect();
+    match crate::util::resolve_prefix("task", id, tasks.iter().map(|task| task.id.as_str())) {
+        Ok(full) => Ok(tasks
+            .into_iter()
+            .find(|task| task.id == full)
+            .expect("resolved task exists")),
+        Err(error) => crate::work::tms::find(id)
+            .filter(|task| task.worker == worker)
+            .ok_or_else(|| error.to_string()),
+    }
+}
+
+fn run_for_channel(worker: &str, id: &str) -> Result<crate::run::runlog::RunSummary, String> {
+    let runs: Vec<_> = crate::run::runlog::list()
+        .into_iter()
+        .filter(|run| run.worker == worker)
+        .collect();
+    let full = crate::util::resolve_prefix("run", id, runs.iter().map(|run| run.id.as_str()))
+        .map_err(|error| error.to_string())?;
+    runs.into_iter()
+        .find(|run| run.id == full)
+        .ok_or_else(|| format!("no such run {id}"))
 }
 
 fn role_rank(role: &str) -> u8 {
@@ -266,7 +309,10 @@ pub async fn run(
             if rank < 1 {
                 return denied("trusted participants");
             }
-            let g = crate::action::gate::list_pending();
+            let g: Vec<_> = crate::action::gate::for_worker(worker)
+                .into_iter()
+                .filter(|gate| gate.state == "pending")
+                .collect();
             if g.is_empty() {
                 "Nothing pending your approval.".into()
             } else {
@@ -282,8 +328,9 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
-            match crate::cli::approvals::render_show(&id) {
-                Ok(text) => text,
+            match gate_for_channel(worker, &id) {
+                Ok(gate) => crate::cli::approvals::render_show(&gate.id)
+                    .unwrap_or_else(|error| format!("Could not show `{id}`: {error}")),
                 Err(e) => format!("Could not show `{id}`: {e}"),
             }
         }
@@ -292,15 +339,18 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
+            let gate = match gate_for_channel(worker, &id) {
+                Ok(gate) => gate,
+                Err(error) => return format!("Could not approve `{id}`: {error}"),
+            };
             // The identity is the deployment's — one file, answering on every
             // surface — so approving a rewrite of it reaches far outside the
             // room the approver is trusted in. `/identity show` already needs
             // admin; approving a change to it cannot need less.
-            if rank < 2 && crate::action::gate::load(&id).is_some_and(|g| g.executor == "identity")
-            {
+            if rank < 2 && gate.executor == "identity" {
                 return denied("server admins (an identity change is deployment-wide)");
             }
-            match crate::action::execute_gate(&id, caller, None).await {
+            match crate::action::execute_gate(&gate.id, caller, None).await {
                 Ok(g) => format!("Approved `{}` ({}).", g.id, g.intent),
                 Err(e) => format!("Could not approve `{id}`: {e}"),
             }
@@ -310,7 +360,11 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
-            match crate::action::deny_gate(&id, caller, None) {
+            let gate = match gate_for_channel(worker, &id) {
+                Ok(gate) => gate,
+                Err(error) => return format!("Could not deny `{id}`: {error}"),
+            };
+            match crate::action::deny_gate(&gate.id, caller, None) {
                 Ok(g) => format!("Denied `{}` ({}).", g.id, g.intent),
                 Err(e) => format!("Could not deny `{id}`: {e}"),
             }
@@ -319,9 +373,15 @@ pub async fn run(
             if rank < 1 {
                 return denied("trusted participants");
             }
-            let mut tasks = crate::work::tms::list_all();
+            let mut tasks: Vec<_> = crate::work::tms::list_all()
+                .into_iter()
+                .filter(|task| task.worker == worker)
+                .collect();
             tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-            let recurring = crate::work::tms::list_recurring();
+            let recurring: Vec<_> = crate::work::tms::list_recurring()
+                .into_iter()
+                .filter(|recurring| recurring.worker == worker)
+                .collect();
             if tasks.is_empty() && recurring.is_empty() {
                 "No tasks.".into()
             } else {
@@ -385,16 +445,9 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
-            let tasks = crate::work::tms::list_all();
-            let resolved =
-                match crate::util::resolve_prefix("task", &id, tasks.iter().map(|t| t.id.as_str()))
-                {
-                    Ok(full) => Some(tasks.into_iter().find(|t| t.id == full).expect("resolved")),
-                    Err(_) => crate::work::tms::find(&id),
-                };
-            match resolved {
-                None => format!("Could not show `{id}`: no such task"),
-                Some(t) => {
+            match task_for_channel(worker, &id) {
+                Err(error) => format!("Could not show `{id}`: {error}"),
+                Ok(t) => {
                     let mut lines = vec![
                         format!("Task `{}` — {} [{}]", t.id, t.worker, t.state),
                         format!(
@@ -435,7 +488,11 @@ pub async fn run(
                 return denied("trusted participants");
             }
             let id = call.arg("id");
-            match crate::work::tms::requeue(&id) {
+            let task = match task_for_channel(worker, &id) {
+                Ok(task) => task,
+                Err(error) => return format!("Could not requeue `{id}`: {error}"),
+            };
+            match crate::work::tms::requeue(&task.id) {
                 Ok(msg) => msg,
                 Err(e) => format!("Could not requeue `{id}`: {e}"),
             }
@@ -466,7 +523,7 @@ pub async fn run(
                 return denied("server admins");
             }
             let id = call.arg("run");
-            match crate::run::runlog::resolve(&id) {
+            match run_for_channel(worker, &id) {
                 Err(e) => format!("Could not show `{id}`: {e}"),
                 Ok(run) => {
                     let mut lines = vec![
@@ -733,6 +790,149 @@ mod tests {
         let call = parse("/approvals approve g-email").unwrap();
         let out = rt.block_on(run("ops", &call, "ops", &ctx, "trusted", "discord:jane"));
         assert!(!out.contains("Not permitted"), "{out}");
+    }
+
+    #[test]
+    fn commands_cannot_read_or_mutate_another_channels_state() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        let add_task = |worker: &str, prompt: &str| {
+            crate::work::tms::add(
+                worker,
+                crate::work::tms::Draft {
+                    prompt: prompt.into(),
+                    created_by: "user".into(),
+                    standing: "owner".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let slack_task = add_task("slack-room", "slack task");
+        let discord_task = add_task("discord-room", "discord secret task");
+
+        let add_recurring = |worker: &str, id: &str, prompt: &str| {
+            let current = crate::work::tms::load(worker);
+            crate::work::tms::set_tasks(
+                worker,
+                current.version,
+                current.tasks,
+                vec![crate::work::tms::Recurring {
+                    id: id.into(),
+                    worker: worker.into(),
+                    prompt: prompt.into(),
+                    schedule: "every 30m".into(),
+                    window: None,
+                    spawn_policy: "skip-if-previous-open".into(),
+                    standing: "proactive".into(),
+                    ceiling_min: 30.0,
+                    tags: Default::default(),
+                    context: Default::default(),
+                    system: false,
+                }],
+                &RunContext::clean(),
+            )
+            .unwrap();
+        };
+        add_recurring("slack-room", "r-slack", "slack recurring");
+        add_recurring("discord-room", "r-discord", "discord secret recurring");
+
+        let pending_gate = |id: &str, worker: &str, intent: &str| crate::action::gate::Gate {
+            id: id.into(),
+            worker: worker.into(),
+            intent: intent.into(),
+            executor: "identity".into(),
+            payload: serde_json::json!({"body": format!("{worker} secret")}),
+            rationale: String::new(),
+            run_id: String::new(),
+            task_id: String::new(),
+            state: "pending".into(),
+            filed_at: "2026-07-27T00:00:00Z".into(),
+            decided_by: None,
+            decided_at: None,
+            decision_note: None,
+            executed_at: None,
+            result: None,
+            error: None,
+        };
+        crate::action::gate::save(&pending_gate("g-slack", "slack-room", "slack action")).unwrap();
+        crate::action::gate::save(&pending_gate(
+            "g-discord",
+            "discord-room",
+            "discord secret action",
+        ))
+        .unwrap();
+
+        let slack_run = crate::run::boxed::new_run_id();
+        crate::run::runlog::start(&slack_run, "slack-room", "session", None).unwrap();
+        crate::run::runlog::finish(&slack_run, "exit", Some(0)).unwrap();
+        let discord_run = crate::run::boxed::new_run_id();
+        crate::run::runlog::start(&discord_run, "discord-room", "session", None).unwrap();
+        crate::run::runlog::finish(&discord_run, "exit", Some(0)).unwrap();
+
+        let ctx = RunContext::clean();
+        let execute = |line: &str| {
+            let call = parse(line).unwrap();
+            rt.block_on(run(
+                "slack-room",
+                &call,
+                "D-slack",
+                &ctx,
+                "admin",
+                "slack:U-admin",
+            ))
+        };
+
+        let tasks = execute("/task ls");
+        assert!(tasks.contains(&slack_task.id), "{tasks}");
+        assert!(tasks.contains("r-slack"), "{tasks}");
+        assert!(!tasks.contains(&discord_task.id), "{tasks}");
+        assert!(!tasks.contains("discord secret"), "{tasks}");
+
+        let show = execute(&format!("/task show {}", discord_task.id));
+        assert!(show.starts_with("Could not show"), "{show}");
+        assert!(!show.contains("discord secret"), "{show}");
+        let requeue = execute(&format!("/task requeue {}", discord_task.id));
+        assert!(requeue.starts_with("Could not requeue"), "{requeue}");
+
+        let approvals = execute("/approvals ls");
+        assert!(approvals.contains("g-slack"), "{approvals}");
+        assert!(!approvals.contains("g-discord"), "{approvals}");
+        assert!(!approvals.contains("discord secret"), "{approvals}");
+        let show = execute("/approvals show g-discord");
+        assert!(show.starts_with("Could not show"), "{show}");
+        let approve = execute("/approvals approve g-discord");
+        assert!(approve.starts_with("Could not approve"), "{approve}");
+        let deny = execute("/approvals deny g-discord");
+        assert!(deny.starts_with("Could not deny"), "{deny}");
+        assert_eq!(
+            crate::action::gate::load("g-discord").unwrap().state,
+            "pending"
+        );
+
+        let runs = execute("/runs ls");
+        assert!(runs.contains(&slack_run), "{runs}");
+        assert!(!runs.contains(&discord_run), "{runs}");
+        let show = execute(&format!("/runs show {discord_run}"));
+        assert!(show.starts_with("Could not show"), "{show}");
+
+        let task_completions = complete("/task show ", 11, "slack-room").1;
+        assert!(task_completions.contains(&slack_task.id));
+        assert!(!task_completions.contains(&discord_task.id));
+        let gate_completions = complete("/approvals show ", 16, "slack-room").1;
+        assert!(gate_completions.contains(&"g-slack".to_string()));
+        assert!(!gate_completions.contains(&"g-discord".to_string()));
+        let run_completions = complete("/runs show ", 11, "slack-room").1;
+        assert!(run_completions.contains(&slack_run));
+        assert!(!run_completions.contains(&discord_run));
     }
 
     #[test]

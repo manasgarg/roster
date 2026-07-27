@@ -379,6 +379,7 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
                          server to bring this listener up"
                     );
                 }
+                report_channel_action(&c, &service);
             }
             if model {
                 report_model(&c, &name, registered.as_ref());
@@ -399,6 +400,28 @@ pub async fn connect(service: String, options: ConnectOptions) -> Result<(), BEr
         verify_connection(&name, &service).await?;
     }
     Ok(())
+}
+
+/// A listener without its matching send action is a receive-only bot. That is
+/// occasionally intentional, so connection setup does not rewrite an
+/// operator-owned org.toml, but it must not look like a successful chat setup.
+fn report_channel_action(c: &crate::config::Loaded, platform: &str) {
+    if !matches!(platform, "discord" | "slack") {
+        return;
+    }
+    let intent = format!("{platform}-send");
+    if c.actions.actions.iter().any(|action| action.name == intent) {
+        return;
+    }
+    println!(
+        "warning: this bot can receive but cannot reply: org.toml has no `{intent}` action.\n\
+         Add:\n\n\
+         [[action]]\n\
+         name = \"{intent}\"\n\
+         executor = \"{platform}\"\n\
+         trust = \"gate\"\n\n\
+         Trusted-channel replies are then automatic; untrusted-room replies require approval."
+    );
 }
 
 /// `--verify`: one authenticated call against the live service, per the

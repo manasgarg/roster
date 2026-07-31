@@ -70,6 +70,44 @@ pub fn surfaces_of(logical: &str) -> Vec<String> {
         .unwrap_or_else(|| vec![logical.to_string()])
 }
 
+/// The platform a surface lives on. `term` for a terminal channel; otherwise
+/// the listener's own recorded classification, which is the only thing that
+/// knows — a Slack id and a Discord id are both opaque strings. None for an
+/// id nothing has ever classified: a logical name standing in for a surface
+/// that does not exist is not a send target.
+pub fn provider_of(surface_id: &str) -> Option<String> {
+    if surface_id.starts_with("term-") {
+        return Some("term".into());
+    }
+    let meta = crate::channel::discord::channel_meta(surface_id)?;
+    match meta.get("platform").and_then(|v| v.as_str()) {
+        Some(platform) => Some(platform.to_string()),
+        // Meta from before surfaces carried a platform: only Discord wrote
+        // meta then, and Slack has always stamped its own. Same reading as
+        // `one_to_one` gives an unclassified record.
+        None => Some("discord".into()),
+    }
+}
+
+/// Where a channel can be reached, in link order: its own member surfaces
+/// paired with the platform each lives on. Empty for a channel that owns no
+/// surface — a worker-only run, with no room to answer in.
+///
+/// This is the whole answer to "where does this room's own work go", and the
+/// reason it is a list rather than a platform default: a room is reachable on
+/// its surfaces and on nothing else.
+pub fn routes_of(logical: &str) -> Vec<(String, String)> {
+    surfaces_of(logical)
+        .into_iter()
+        .filter_map(|surface| provider_of(&surface).map(|platform| (platform, surface)))
+        .collect()
+}
+
+/// The channel's first reachable surface — the one it was opened on.
+pub fn primary_route(logical: &str) -> Option<(String, String)> {
+    routes_of(logical).into_iter().next()
+}
+
 /// Is this surface 1:1-shaped — a DM-class surface or a terminal channel?
 /// v1 links only these: group rooms have audiences, and merging audiences
 /// leaks by construction.
@@ -421,6 +459,63 @@ pub fn unlink(surface_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A room is reachable on its own surfaces and on nothing else. This is
+    /// the invariant that keeps one room's work out of another's: a
+    /// deployment that also runs Slack contributes no Slack route to a
+    /// Discord-only room, however unreachable Discord happens to be.
+    #[test]
+    fn a_rooms_routes_are_its_own_surfaces_and_no_others() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        for (id, platform) in [
+            ("1525", "discord"),
+            ("D0BK", "slack"),
+            ("1526", "discord"),
+            ("D111", "slack"),
+        ] {
+            crate::channel::discord::write_channel_meta(
+                id,
+                &serde_json::json!({ "platform": platform, "class": "dm", "name": "a dm" }),
+            );
+        }
+        link("dm-discord", &["1525".to_string()]).unwrap();
+        link("dm-slack", &["D0BK".to_string()]).unwrap();
+
+        assert_eq!(
+            routes_of("dm-discord"),
+            vec![("discord".to_string(), "1525".to_string())]
+        );
+        assert_eq!(
+            primary_route("dm-slack"),
+            Some(("slack".to_string(), "D0BK".to_string()))
+        );
+
+        // Linking is what makes two surfaces one conversation, so a linked
+        // channel legitimately answers on both — in link order.
+        link("both", &["1526".to_string(), "D111".to_string()]).unwrap();
+        assert_eq!(
+            routes_of("both"),
+            vec![
+                ("discord".to_string(), "1526".to_string()),
+                ("slack".to_string(), "D111".to_string()),
+            ]
+        );
+
+        // A terminal channel needs no meta — the name carries the platform.
+        assert_eq!(
+            primary_route("term-manas"),
+            Some(("term".to_string(), "term-manas".to_string()))
+        );
+
+        // A worker with no room of its own has nowhere to answer, and so
+        // nothing it could leak.
+        assert!(routes_of("worker-only").is_empty());
+    }
 
     #[test]
     fn adopt_mints_once_and_moves_only_conversation_material() {

@@ -152,7 +152,7 @@ sees. The admin binds intents to executors in config; the built-in set:
 
 | Executor | What it does |
 |---|---|
-| `message-user` | Deliver a message to the lead: Discord DM, else Slack DM, else the local inbox (`audit/messages.jsonl`) |
+| `message-user` | Deliver a note on the run's own room — its surfaces, in link order — else the local inbox (`audit/messages.jsonl`). A run with no room reaches the lead's DM |
 | `discord` | Post to a Discord channel with the bot token from the vault |
 | `slack` | Post to a Slack channel with the bot token from the vault |
 | `term` | Deliver a turn into a terminal channel's record, where `roster talk` reads it |

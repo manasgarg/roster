@@ -427,7 +427,14 @@ pub async fn run(
                     standing: "owner".into(),
                     tags: crate::work::tms::Tags {
                         provider: Some(memory_context.provider.clone()).filter(|p| !p.is_empty()),
-                        channel: memory_context.channel_id.clone(),
+                        // The surface, not the logical channel: this id is
+                        // handed to a send tool and to the host's failure
+                        // notice, and only a surface is one a platform
+                        // accepts (same precedence as `file_task`, cc156a8).
+                        channel: memory_context
+                            .surface_id
+                            .clone()
+                            .or_else(|| memory_context.channel_id.clone()),
                         user: memory_context.user_id.clone(),
                     },
                     ..Default::default()

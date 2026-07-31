@@ -896,54 +896,112 @@ fn exec_set_tasks(worker: &str, payload: &Value, run_id: &str) -> Result<Value, 
     }
 }
 
+/// Post text to one surface with the deployment's bot credential for that
+/// platform. The single place that turns a (provider, surface) route into a
+/// send — `deliver_notice` and `message_user` both come through here, so
+/// there is one answer to "how does the host speak on a platform".
+async fn send_to_surface(
+    worker: &str,
+    provider: &str,
+    surface: &str,
+    thread: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
+    match provider {
+        "discord" => {
+            // No thread argument: a Discord thread is a channel in its own
+            // right, so the surface id already names it.
+            let name = channel_credential_name(worker, "discord");
+            let token = crate::credential::vault::get_credential(&name)
+                .and_then(|c| c.get("token").and_then(|v| v.as_str()).map(String::from))
+                .ok_or_else(|| format!("no \"{name}\" credential"))?;
+            crate::channel::discord::post_chunked(&token, surface, text).await?;
+        }
+        "slack" => {
+            let name = channel_credential_name(worker, "slack");
+            let token = crate::credential::vault::get_credential(&name)
+                .and_then(|c| {
+                    c.get("bot_token")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                })
+                .ok_or_else(|| format!("no \"{name}\" credential"))?;
+            crate::channel::slack::post_chunked(&token, surface, text, thread).await?;
+        }
+        // The terminal's own executor records the turn as it delivers it.
+        "term" => {
+            return exec_term_send(worker, &json!({ "channel_id": surface, "text": text }))
+                .map(|_| ())
+        }
+        other => return Err(format!("no send path for provider \"{other}\"")),
+    }
+    // The listener never persists bot-authored events, so every host-side
+    // send writes its own — otherwise the room's next session reads a
+    // history with only one side of the conversation in it.
+    persist_worker_message(surface, worker, text);
+    Ok(())
+}
+
 async fn exec_message_user(worker: &str, payload: &Value) -> Result<Value, String> {
     let text = payload
         .get("text")
         .and_then(|v| v.as_str())
         .ok_or("message-user needs a \"text\" field")?;
 
-    if let Some(cred) =
-        crate::credential::vault::get_credential(&channel_credential_name(worker, "discord"))
-    {
-        let token = cred.get("token").and_then(|v| v.as_str());
-        let owner = cred
-            .get("owner_id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty());
-        if let (Some(token), Some(owner)) = (token, owner) {
-            match crate::channel::discord::open_dm(token, owner).await {
-                Ok(dm) => match crate::channel::discord::post_chunked(token, &dm, text).await {
-                    Ok(_) => {
-                        eprintln!("message-user [{worker}] → lead DM");
-                        return Ok(json!({ "delivered": "discord-dm" }));
-                    }
-                    Err(e) => {
-                        eprintln!("message-user: DM post failed ({e}); trying other channels")
-                    }
-                },
-                Err(e) => eprintln!("message-user: open DM failed ({e}); trying other channels"),
+    // A note goes to the room the run belongs to. A room that owns surfaces
+    // is reachable on those and nowhere else: a fallback onto another
+    // platform's lead DM would put one room's work in front of a different
+    // room's mind — the one thing rooms never do (docs/security.md, P1).
+    // When every surface of the room is unreachable the note waits in the
+    // inbox below; a transient 503 is not a reason to change rooms.
+    let routes = crate::channel::links::routes_of(crate::paths::short_worker(worker));
+    for (provider, surface) in &routes {
+        match send_to_surface(worker, provider, surface, None, text).await {
+            Ok(()) => {
+                eprintln!("message-user [{worker}] → {provider} surface {surface}");
+                return Ok(json!({ "delivered": provider, "surface": surface }));
             }
+            Err(e) => eprintln!("message-user: {provider} surface {surface} failed ({e})"),
         }
     }
 
-    if let Some(cred) =
-        crate::credential::vault::get_credential(&channel_credential_name(worker, "slack"))
-    {
-        let token = cred.get("bot_token").and_then(|v| v.as_str());
-        let owner = cred
-            .get("owner_id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty());
-        if let (Some(token), Some(owner)) = (token, owner) {
-            match crate::channel::slack::open_dm(token, owner).await {
-                Ok(dm) => match crate::channel::slack::post_chunked(token, &dm, text, None).await {
-                    Ok(_) => {
-                        eprintln!("message-user [{worker}] → lead Slack DM");
-                        return Ok(json!({ "delivered": "slack-dm" }));
-                    }
-                    Err(e) => eprintln!("message-user: Slack DM post failed ({e}); using inbox"),
-                },
-                Err(e) => eprintln!("message-user: Slack open DM failed ({e}); using inbox"),
+    // Only a run with no room of its own reaches the lead directly — there
+    // is no conversation it could be leaking out of.
+    if routes.is_empty() {
+        for platform in ["discord", "slack"] {
+            let name = channel_credential_name(worker, platform);
+            let Some(cred) = crate::credential::vault::get_credential(&name) else {
+                continue;
+            };
+            let token_field = match platform {
+                "slack" => "bot_token",
+                _ => "token",
+            };
+            let token = cred.get(token_field).and_then(|v| v.as_str());
+            let owner = cred
+                .get("owner_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let (Some(token), Some(owner)) = (token, owner) else {
+                continue;
+            };
+            let dm = match platform {
+                "slack" => crate::channel::slack::open_dm(token, owner).await,
+                _ => crate::channel::discord::open_dm(token, owner).await,
+            };
+            let dm = match dm {
+                Ok(dm) => dm,
+                Err(e) => {
+                    eprintln!("message-user: {platform} open DM failed ({e})");
+                    continue;
+                }
+            };
+            match send_to_surface(worker, platform, &dm, None, text).await {
+                Ok(()) => {
+                    eprintln!("message-user [{worker}] → lead {platform} DM");
+                    return Ok(json!({ "delivered": format!("{platform}-dm") }));
+                }
+                Err(e) => eprintln!("message-user: {platform} DM post failed ({e})"),
             }
         }
     }
@@ -993,39 +1051,12 @@ pub async fn deliver_notice(
     worker: &str,
     text: &str,
 ) {
-    let result = match provider {
-        "discord" => {
-            // No thread argument: a Discord thread is a channel in its own
-            // right, so the surface id already names it.
-            let name = channel_credential_name(worker, "discord");
-            match crate::credential::vault::get_credential(&name)
-                .and_then(|c| c.get("token").and_then(|v| v.as_str()).map(String::from))
-            {
-                Some(token) => crate::channel::discord::post_chunked(&token, channel, text)
-                    .await
-                    .map(|_| ()),
-                None => Err(format!("no \"{name}\" credential")),
-            }
-        }
-        "slack" => {
-            let name = channel_credential_name(worker, "slack");
-            match crate::credential::vault::get_credential(&name).and_then(|c| {
-                c.get("bot_token")
-                    .and_then(|v| v.as_str())
-                    .map(String::from)
-            }) {
-                Some(token) => crate::channel::slack::post_chunked(&token, channel, text, thread)
-                    .await
-                    .map(|_| ()),
-                None => Err(format!("no \"{name}\" credential")),
-            }
-        }
-        // term/talk surfaces failures in the session itself; nothing to post.
-        _ => return,
-    };
-    match result {
-        Ok(()) => persist_worker_message(channel, worker, text),
-        Err(e) => eprintln!("notice to {provider} channel {channel} not delivered: {e}"),
+    // term/talk surfaces failures in the session itself; nothing to post.
+    if provider == "term" {
+        return;
+    }
+    if let Err(e) = send_to_surface(worker, provider, channel, thread, text).await {
+        eprintln!("notice to {provider} channel {channel} not delivered: {e}");
     }
 }
 
@@ -1345,6 +1376,50 @@ mod tests {
         let mut h = Sha256::new();
         h.update(s.as_bytes());
         format!("{:x}", h.finalize())
+    }
+
+    /// The bug this guards: a Discord room's daily monitor was delivered
+    /// into an unlinked Slack DM because Discord answered one 503 and
+    /// `message_user` fell through to the lead's next platform. A note goes
+    /// to the room the run belongs to; when that room cannot be reached the
+    /// note waits in the inbox, because a transient failure is not a reason
+    /// to change rooms.
+    #[tokio::test]
+    async fn message_user_stays_in_its_own_room() {
+        let _sb = sandbox();
+        // A lead DM on Slack is reachable and has a credential — the exact
+        // shape that used to capture another room's work.
+        std::fs::create_dir_all(crate::credential::vault::vault_dir()).unwrap();
+        std::fs::write(
+            crate::credential::vault::vault_dir().join("slack.json"),
+            json!({ "bot_token": "xoxb-test", "owner_id": "U0LEAD" }).to_string(),
+        )
+        .unwrap();
+
+        // A terminal room: local delivery, so the happy path needs no network.
+        let out = exec_message_user("org/term-manas", &json!({ "text": "the monitor ran" }))
+            .await
+            .unwrap();
+        assert_eq!(out["delivered"], "term");
+        let history =
+            std::fs::read_to_string(crate::paths::channel_dir("term-manas").join("messages.jsonl"))
+                .unwrap();
+        assert!(history.contains("the monitor ran"));
+
+        // A Discord room with no usable credential: the note lands in the
+        // inbox, and the reachable Slack DM is not consulted at all.
+        crate::channel::discord::write_channel_meta(
+            "1525",
+            &json!({ "platform": "discord", "class": "dm", "name": "DM with lead" }),
+        );
+        crate::channel::links::link("discord-dm-lead", &["1525".to_string()]).unwrap();
+        let out = exec_message_user("org/discord-dm-lead", &json!({ "text": "and again" }))
+            .await
+            .unwrap();
+        assert_eq!(out["delivered"], "inbox");
+        assert!(std::fs::read_to_string(paths::messages_log())
+            .unwrap()
+            .contains("and again"));
     }
 
     #[test]

@@ -127,6 +127,18 @@ pub async fn dispatch_loop(cap: usize, once: bool) -> Result<(), BErr> {
                         .provider
                         .clone()
                         .zip(task.tags.channel.clone())
+                        // A task filed by the host carries no route of its
+                        // own — a recurrence, a CLI filing, a resolved gate.
+                        // The room still owns it, so the room's own surface
+                        // is the route: without this the run is briefed as
+                        // having no origin room at all and reaches for
+                        // message_user, which is the delivery of last resort
+                        // and not where this work belongs.
+                        .or_else(|| {
+                            crate::channel::links::primary_route(crate::paths::short_worker(
+                                &task.worker,
+                            ))
+                        })
                         .map(|(provider, channel)| crate::mind::context::ReplyTo {
                             provider,
                             channel,

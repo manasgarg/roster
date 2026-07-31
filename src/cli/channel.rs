@@ -42,10 +42,9 @@ pub fn describe(channel_id: &str) -> String {
 /// `roster channel add <slug> <surface-id>` — declare a room this
 /// deployment serves, under a name you pick.
 ///
-/// This is the authored counterpart to autoprovisioning: with
-/// `[fleet] autoprovision = false` (the default) it is the *only* way a room
-/// becomes a channel, which is what keeps a bot's invitation list from
-/// minting a mind per room.
+/// This is the authored counterpart to autoprovisioning: when
+/// `[fleet] autoprovision = false` it is the only way a room becomes a
+/// channel.
 pub fn add(slug: &str, surface_id: &str) -> Result<(), BErr> {
     crate::channel::links::adopt_as(surface_id, slug)?;
 

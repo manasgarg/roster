@@ -540,6 +540,35 @@ pub fn set_tasks(
         }
         r.worker = worker.to_string();
     }
+
+    // The reply route is provenance the host stamps, never content the box
+    // authors: the route decides where a run is briefed to deliver and where
+    // the host's own failure notice posts, with the deployment's credential
+    // and outside the gate. A box that could write it could name a surface in
+    // a room it cannot see. So entries keep whatever is on record, and a new
+    // entry carries none — dispatch derives the room's own surface.
+    let stored_task_tags: HashMap<&str, &Tags> = current
+        .tasks
+        .iter()
+        .map(|t| (t.id.as_str(), &t.tags))
+        .collect();
+    for t in tasks.iter_mut() {
+        t.tags = stored_task_tags
+            .get(t.id.as_str())
+            .map(|tags| (*tags).clone())
+            .unwrap_or_default();
+    }
+    let stored_recurring_tags: HashMap<&str, &Tags> = current
+        .recurring
+        .iter()
+        .map(|r| (r.id.as_str(), &r.tags))
+        .collect();
+    for r in recurring.iter_mut() {
+        r.tags = stored_recurring_tags
+            .get(r.id.as_str())
+            .map(|tags| (*tags).clone())
+            .unwrap_or_default();
+    }
     let mut seen = HashSet::new();
     for id in tasks
         .iter()
@@ -1499,6 +1528,69 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    /// The reply route decides where a run is briefed to deliver and where
+    /// the host's own failure notice posts — with the deployment's bot
+    /// credential and outside the gate. So it is provenance the host stamps,
+    /// never something the box can write: a route it could author would name
+    /// a surface in a room it cannot see.
+    #[test]
+    fn set_tasks_cannot_author_a_reply_route() {
+        let _dir = sandbox();
+        let filed = add(
+            "w5",
+            Draft {
+                prompt: "filed from the room".into(),
+                tags: Tags {
+                    provider: Some("discord".into()),
+                    channel: Some("1525".into()),
+                    user: Some("u1".into()),
+                },
+                ..Draft::default()
+            },
+        )
+        .unwrap();
+        let p = load("w5");
+
+        let mut tasks = p.tasks.clone();
+        // The box rewrites the existing task's route and invents one for a
+        // task of its own.
+        tasks[0].tags.channel = Some("D0BKGR11479".into());
+        tasks[0].tags.provider = Some("slack".into());
+        tasks.push(Task {
+            id: String::new(),
+            worker: "w5".into(),
+            prompt: "and one I filed".into(),
+            created_by: "agent".into(),
+            standing: "owner".into(),
+            state: "pending".into(),
+            tags: Tags {
+                provider: Some("slack".into()),
+                channel: Some("D0BKGR11479".into()),
+                user: None,
+            },
+            context: Value::Null,
+            scheduled_at: None,
+            depends_on: vec![],
+            ceiling_min: 10.0,
+            recurring_id: None,
+            run_id: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            error: None,
+        });
+        let after = set_tasks("w5", p.version, tasks, vec![], &ctx("trusted", Some("w5"))).unwrap();
+
+        // The stamped route survived the round trip untouched...
+        let kept = after.tasks.iter().find(|t| t.id == filed.id).unwrap();
+        assert_eq!(kept.tags.provider.as_deref(), Some("discord"));
+        assert_eq!(kept.tags.channel.as_deref(), Some("1525"));
+        // ...and the invented one did not land. Dispatch derives the room's
+        // own surface for a task that carries none.
+        let minted = after.tasks.iter().find(|t| t.id != filed.id).unwrap();
+        assert_eq!(minted.tags.channel, None);
+        assert_eq!(minted.tags.provider, None);
     }
 
     #[test]

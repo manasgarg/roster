@@ -792,17 +792,10 @@ async fn handle_message(
     if out_of_scope(worker, credential, d["guild_id"].as_str(), surface_id) {
         return;
     }
-    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
-        return;
-    };
-    let channel_id = channel_id.as_str();
     let is_dm = d["guild_id"].as_str().is_none();
     if is_dm {
-        if let Err(e) = set_channel_trust(surface_id, true) {
-            // DMs are always trusted (1:1, sought-out); a failure here isn't
-            // user-facing, but it must not pass unnoticed.
-            eprintln!("discord: could not mark DM channel {surface_id} trusted: {e}");
-        }
+        // Metadata must precede adoption: the slug is minted once from what
+        // the listener knows at that moment.
         write_channel_meta(
             surface_id,
             &json!({
@@ -811,6 +804,17 @@ async fn handle_message(
                 "class": "dm",
             }),
         );
+    }
+    let Some(channel_id) = crate::channel::links::admit(surface_id) else {
+        return;
+    };
+    let channel_id = channel_id.as_str();
+    if is_dm {
+        if let Err(e) = set_channel_trust(surface_id, true) {
+            // DMs are always trusted (1:1, sought-out); a failure here isn't
+            // user-facing, but it must not pass unnoticed.
+            eprintln!("discord: could not mark DM channel {surface_id} trusted: {e}");
+        }
     }
     let role = resolve_role(d, guilds);
     let author = d["author"]["username"].as_str().unwrap_or("?");
@@ -1252,6 +1256,7 @@ async fn handle_interaction(
 async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> String {
     let data = &d["data"];
     let channel_id = d["channel_id"].as_str().unwrap_or("");
+    let logical_channel = crate::channel::links::logical_of(channel_id);
     let caller_id = d["member"]["user"]["id"]
         .as_str()
         .or_else(|| d["user"]["id"].as_str())
@@ -1286,7 +1291,11 @@ async fn run_command(worker: &str, d: &Value, role: &str, caller: &str) -> Strin
         args,
     };
     super::slash::run(
-        worker,
+        if logical_channel.is_empty() {
+            worker
+        } else {
+            &logical_channel
+        },
         &call,
         channel_id,
         &memory_context,

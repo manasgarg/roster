@@ -31,7 +31,10 @@ subjects by ancestry.
 
 Config that grants nothing is safe by default: no grants means no egress,
 no actions means no proposals, no limits means no caps (the default-deny
-judge is the security floor; budgets are an opt-in ceiling).
+judge is the security floor; budgets are an opt-in ceiling). A newly written
+starter config is usable rather than empty: it explicitly declares the
+built-in actions listed below. Removing any declaration restores the
+fail-closed behavior for that intent.
 
 ## org.toml
 
@@ -46,20 +49,21 @@ judge is the security floor; budgets are an opt-in ceiling).
 
 | key | default | meaning |
 |---|---|---|
-| `autoprovision` | `false` | May a listener mint a channel for a room nobody configured, on its first message there? |
+| `autoprovision` | `true` in a fresh deployment; `false` if omitted | May a listener mint a channel for a room nobody configured, on its first message there? |
 
-Off by default, and the default is load-bearing: a bot sees every room it was
-invited to — including Discord *categories* that carry no conversation at all
-— and each channel is a whole mind with a store, a task partition and a
-snapshot rotation. With it off, only channels the operator named are served;
-a message from any other room is ignored, with one log line per room naming
-the command that would serve it. The authored counterpart is one command:
+`roster init` writes this as `true`, so a fresh deployment serves a room on
+its first message. Each such room is a whole mind with a store, a task
+partition, and a snapshot rotation. Set it to `false` to require explicit
+admission; messages from unnamed rooms are then ignored, with one log line per
+room naming the command that would serve it:
 
 ```bash
 roster channel add ops 1451951375079
 ```
 
-Opting in is cheap; opting out after fifty rooms have been minted is not.
+The parser still treats an omitted value as `false`. This preserves the
+admission policy of deployments created before the setting was included in
+the starter config.
 `roster channel ls` prints the current setting under the listing.
 
 ### `[[grant]]` — egress rules
@@ -97,6 +101,22 @@ Executors: `message-user`, `email`, `identity`, `purpose`,
 with no grant is refused, not gated. See
 [actions-and-trust.md](actions-and-trust.md). (Memory has no executor: the
 worker writes the room's `store/memory/` directly — [memory.md](memory.md).)
+
+`roster init` declares these standard intents:
+
+| intent | starter trust | reason |
+|---|---|---|
+| `discord-send`, `slack-send` | `gate` | trusted-room replies are promoted to automatic by the gateway; untrusted-room sends remain reviewable |
+| `email-send` | `gate`, wake on resolution | an external recipient is consequential |
+| `purpose-edit` | `gate` | promoted only for a trusted channel |
+| `message-user`, `file-task`, `set-tasks`, `term-send` | `auto` | bounded delivery or writes to the channel's own task/terminal state |
+| `file-update` | `auto` | compare-and-set validation permits narrowing only |
+| `skill-push` | `auto` | validated landing into the channel's own skills repository |
+| `repo-push` | `auto` | validated fast-forward landing; `confirm_bulk_delete = "yes"` is overridden to `gate` |
+
+These defaults grant an intent, not a credential or network route. Email and
+platform sends still fail closed until the corresponding connection exists.
+Existing `org.toml` files are never rewritten by `roster init`.
 
 ### `[[trust]]` — the ladder
 

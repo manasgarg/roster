@@ -18,12 +18,10 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 # This deployment is one identity — identity.md beside this file, speaking on
 # every surface. A second persona is a second deployment (its own ROSTER_ROOT),
 # never a second identity here.
-# [fleet]
-# autoprovision = false   # may a room nobody configured become a channel on
-#                         # its first message? Off by default: a bot sees every
-#                         # room it was invited to, and each channel is a whole
-#                         # mind with a store of its own. Add rooms explicitly:
-#                         #   roster channel add <name> <surface-id>
+[fleet]
+# A room becomes a channel on its first message. Set this to false to admit
+# rooms explicitly with: roster channel add <name> <surface-id>
+autoprovision = true
 
 # Egress grants shared by every channel, e.g.:
 # [[grant]]
@@ -31,9 +29,76 @@ const STARTER_ORG: &str = r#"# Roster org config — ADMIN-ONLY. Applies to ever
 # match = { host = "*", method = "GET" }
 # verdict = "allow"
 
-# Actions a channel may propose ([[action]]), the trust ladder ([[trust]]),
-# and budgets ([budget] + [[budget.limit]]) — full reference and worked
-# examples: docs/configuration.md in the roster repo
+# The built-in actions are available out of the box. "auto" actions below
+# are local, bounded operations. External communication starts at "gate";
+# replies into a trusted channel are promoted to auto by the gateway, while
+# replies into an untrusted room still require approval.
+[[action]]
+name = "message-user"
+executor = "message-user"
+trust = "auto"
+
+[[action]]
+name = "discord-send"
+executor = "discord"
+trust = "gate"
+
+[[action]]
+name = "slack-send"
+executor = "slack"
+trust = "gate"
+
+[[action]]
+name = "email-send"
+executor = "email"
+trust = "gate"
+wake_on_resolve = true
+
+[[action]]
+name = "purpose-edit"
+executor = "purpose"
+trust = "gate"
+
+[[action]]
+name = "file-task"
+executor = "task"
+trust = "auto"
+
+[[action]]
+name = "set-tasks"
+executor = "task"
+trust = "auto"
+
+[[action]]
+name = "term-send"
+executor = "term"
+trust = "auto"
+
+[[action]]
+name = "file-update"
+executor = "self"
+trust = "auto"
+
+[[action]]
+name = "skill-push"
+executor = "skills"
+trust = "auto"
+
+[[action]]
+name = "repo-push"
+executor = "knowledge"
+trust = "auto"
+
+# Ordinary knowledge updates are bounded and recoverable. A bulk deletion is
+# not, so it always goes through the desk.
+[[trust]]
+intent = "repo-push"
+match = { confirm_bulk_delete = "yes" }
+level = "gate"
+
+# Egress actions, the trust ladder, and budgets ([budget] +
+# [[budget.limit]]) — full reference and worked examples:
+# docs/configuration.md in the roster repo
 # (https://github.com/manasgarg/roster).
 "#;
 
@@ -149,7 +214,7 @@ pub fn run() -> Result<(), BErr> {
         "\nnext: edit {} (grants, actions, budgets) and {} (who this deployment is), then\n  \
          roster connection add anthropic          (a model credential — every run needs one)\n  \
          roster connection add discord            (the bot, and its listener)\n  \
-         roster channel add <name> <surface-id>   (a room to serve)\n  \
+         message the bot                           (the room becomes a channel automatically)\n  \
          roster server validate\n  \
          roster server start",
         org.display(),
@@ -165,6 +230,60 @@ pub fn run() -> Result<(), BErr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_init_enables_channel_autoprovisioning() {
+        let _guard = crate::statefile::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("ROSTER_ROOT", dir.path());
+
+        ensure().unwrap();
+        let org = std::fs::read_to_string(paths::org_file()).unwrap();
+        let parsed: toml::Value = toml::from_str(&org).unwrap();
+        assert_eq!(
+            parsed["fleet"]["autoprovision"].as_bool(),
+            Some(true),
+            "fresh deployments should serve a room on its first message"
+        );
+        let actions = parsed["action"].as_array().unwrap();
+        for expected in [
+            "message-user",
+            "discord-send",
+            "slack-send",
+            "email-send",
+            "purpose-edit",
+            "file-task",
+            "set-tasks",
+            "term-send",
+            "file-update",
+            "skill-push",
+            "repo-push",
+        ] {
+            assert!(
+                actions.iter().any(|a| a["name"].as_str() == Some(expected)),
+                "fresh deployments should grant the built-in {expected} action"
+            );
+        }
+        let trust = parsed["trust"].as_array().unwrap();
+        assert!(trust.iter().any(|rule| {
+            rule["intent"].as_str() == Some("repo-push")
+                && rule["level"].as_str() == Some("gate")
+                && rule["match"]["confirm_bulk_delete"].as_str() == Some("yes")
+        }));
+
+        // Initialization remains idempotent and never changes an operator's
+        // explicit choice.
+        std::fs::write(paths::org_file(), "[fleet]\nautoprovision = false\n").unwrap();
+        ensure().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths::org_file()).unwrap(),
+            "[fleet]\nautoprovision = false\n"
+        );
+
+        std::env::remove_var("ROSTER_ROOT");
+    }
 
     /// The deployment identity outranks the per-worker files, so seeding it
     /// into a deployment that still has workers would rename a live worker

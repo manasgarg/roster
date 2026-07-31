@@ -254,11 +254,9 @@ impl Default for BoxPolicy {
 pub struct FleetPolicy {
     /// May a listener mint a channel for a room nobody configured?
     ///
-    /// Off by default, and that default is load-bearing: a bot sees every
-    /// room it has been invited to, including Discord *categories* that
-    /// carry no conversation at all, and each channel is a whole mind with
-    /// a store, a queue and a snapshot rotation. Opting in is cheap; opting
-    /// out after fifty rooms have been minted is not.
+    /// Fresh deployments write this as true in org.toml. The parser-level
+    /// fallback stays false so an existing deployment whose config predates
+    /// the setting does not silently widen its admission policy on upgrade.
     pub autoprovision: bool,
 }
 
